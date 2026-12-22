@@ -202,7 +202,7 @@ for (const [name, over, state] of [
   ['a remote workspace', { 'workspace.list': { workspaces: [row('one', '/remote', { hostId: 'ssh:box' })], truncated: false } }, 'no-backlog']
 ] as const) {
   test(`reports ${name}`, async () => {
-    const host = mockHost({ results: { 'workspace.readContext': context('one'), ...over } })
+    const host = mockHost({ results: Object.assign({ 'workspace.readContext': context('one') }, over) })
     const worker = await mountWorker({ ...main, default: orca => main.default(orca, io) }, { host })
     try {
       await until(async () => (await worker.request('tasks.get') as Snapshot).state === state)

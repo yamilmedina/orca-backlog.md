@@ -1,0 +1,181 @@
+import {
+  atom, Box, Button, Callout, Code, Collapsible, EmptyState, Input, KeyValue, List, ListItem, Markdown,
+  plugin, read, Row, Select, set, Stack, Text, type PanelContext
+} from 'orca'
+import { currentFilters, FiltersPanel } from './filters-panel.tsx'
+import { matchesFilters, matchesSearch, statusSections } from './filters.ts'
+import { DISPATCH_UNAVAILABLE, OTHER_BRANCH, type ActionInput, type ActionPreview, type Board, type PanelOptions, type Problem, type Snapshot, type Task } from './protocol.ts'
+
+const snapshot = atom<Snapshot>({ state: 'loading' })
+const search = atom('search', '', { persist: 'plugin' })
+const chosenAgent = atom('agent', '', { persist: 'plugin' })
+// One task is open at a time.
+export const opened = atom<string | null>(null)
+// Drawn in the task it belongs to: above a long list it would be out of sight.
+export type Feedback = { key: string } & (
+  | { kind: 'confirm'; input: ActionInput; preview: ActionPreview }
+  | { kind: 'error'; title: string; message: string }
+  | { kind: 'done'; title: string })
+export const feedback = atom<Feedback | null>(null)
+// Separate, so opening a task to read it keeps a confirmation that is waiting.
+const openError = atom<{ key: string; message: string } | null>(null)
+const busy = atom(false)
+
+const titles: Record<Problem, string> = {
+  'no-workspace': 'No workspace selected', 'no-backlog': 'No Backlog.md found', 'unsupported-layout': 'Board layout not supported',
+  'cli-missing': 'Backlog CLI not found', 'cli-error': 'Could not read tasks', 'old-version': 'Backlog.md 2.x is needed',
+  'schema-error': 'Unsupported Backlog response'
+}
+
+const keyOf = (task: { project: string | null; id: string }) => `${task.project ?? ''}/${task.id}`
+const rootOf = (value: Snapshot) => value.state === 'ready' ? value.board.root : null
+const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+function show(next: Snapshot): void {
+  // Ids repeat across boards, so nothing about a task may carry over to another one.
+  if (rootOf(read(snapshot)) !== rootOf(next)) {
+    set(opened, null)
+    set(feedback, null)
+    set(openError, null)
+  }
+  set(snapshot, next)
+}
+
+export function setup(ctx: PanelContext): void {
+  let receivedUpdate = false
+  ctx.subscriptions.push(plugin.on('tasks.changed', value => {
+    receivedUpdate = true
+    show(value)
+  }))
+  // A watch update can arrive before the initial request resolves; keep the newer value.
+  void plugin.request('tasks.get').then(value => {
+    if (!ctx.signal.aborted && !receivedUpdate) show(value)
+  }).catch(error => {
+    if (!ctx.signal.aborted && !receivedUpdate) show({ state: 'cli-error', message: message(error) })
+  })
+}
+
+async function openTask(task: Task): Promise<void> {
+  const root = rootOf(read(snapshot))
+  set(openError, null)
+  try { await plugin.request('tasks.open', { project: task.project, id: task.id }) }
+  catch (error) { if (rootOf(read(snapshot)) === root) set(openError, { key: keyOf(task), message: message(error) }) }
+}
+
+async function prepare(input: ActionInput): Promise<void> {
+  const key = keyOf(input)
+  const root = rootOf(read(snapshot))
+  set(busy, true)
+  set(openError, null)
+  set(feedback, null)
+  try {
+    const preview = await plugin.request('tasks.prepare', input)
+    if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'confirm', input, preview })
+  } catch (error) {
+    if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'error', title: 'Could not prepare the action', message: message(error) })
+  } finally { set(busy, false) }
+}
+
+async function confirm(key: string, preview: ActionPreview): Promise<void> {
+  if (read(busy)) return
+  const root = rootOf(read(snapshot))
+  const worktree = preview.target.kind === 'worktree'
+  set(feedback, null)
+  set(busy, true)
+  try {
+    await plugin.request('tasks.confirm', { token: preview.token })
+    if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'done', title: worktree ? 'Worktree created' : 'Command started' })
+  } catch (error) {
+    if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'error', title: worktree ? 'Could not create the worktree' : 'Could not run the command', message: message(error) })
+  } finally { set(busy, false) }
+}
+
+function Confirmation({ value, agents }: { value: Extract<Feedback, { kind: 'confirm' }>; agents: string[] }) {
+  const { preview, input } = value
+  const { target } = preview
+  return <Stack gap="sm">
+    <Text weight="semibold">{input.action === 'dispatch' ? 'Dispatch an agent on this task?' : target.kind === 'worktree' ? 'Start in a new worktree?' : 'Run the Start command?'}</Text>
+    <KeyValue items={[{ label: 'Project', value: preview.project },
+      target.kind === 'worktree' ? { label: 'Worktree', value: target.name } : { label: 'Command', value: target.command, code: true }]} />
+    {/* A confirmation is only valid for the call it showed, so another agent needs a new one. */}
+    <Select label="Agent" value={input.agent} options={agents.map(agent => ({ value: agent, label: agent }))} disabled={read(busy)}
+      onChange={agent => { set(chosenAgent, agent); void prepare({ ...input, agent }) }} />
+    <Collapsible title="Details"><Code block>{preview.call}</Code></Collapsible>
+    <Row gap="sm" wrap>
+      <Button variant="solid" tone="accent" size="sm" disabled={read(busy)} onPress={() => confirm(value.key, preview)}>{target.kind === 'worktree' ? 'Create worktree' : 'Run command'}</Button>
+      <Button variant="ghost" size="sm" onPress={() => set(feedback, null)}>Cancel</Button>
+    </Row>
+  </Stack>
+}
+
+function TaskDetails({ task, board, options }: { task: Task; board: Board; options: PanelOptions }) {
+  const key = keyOf(task)
+  const project = board.projects.find(item => item.key === task.project)
+  const agent = options.agents.includes(read(chosenAgent)) ? read(chosenAgent) : options.agents[0]
+  const blocked = task.onOtherBranch || read(busy)
+  const result = read(feedback)?.key === key ? read(feedback) : null
+  const failedOpen = read(openError)?.key === key ? read(openError) : null
+  const facts = [
+    task.id, task.priority, ...task.labels, project?.milestones.find(item => item.id === task.milestone)?.title ?? task.milestone,
+    task.criteria.total ? `${task.criteria.done}/${task.criteria.total} checks` : null
+  ].filter(Boolean).join(' · ')
+  const start = (action: ActionInput['action']) => prepare({ project: task.project, id: task.id, agent: agent!, action })
+  return <Stack gap="sm">
+    <Text muted size="xs">{facts}</Text>
+    {task.onOtherBranch ? <Callout tone="warning">{OTHER_BRANCH}</Callout> : null}
+    <Row gap="sm" wrap>
+      <Button variant="solid" tone="accent" size="sm" disabled={blocked || !agent} onPress={() => start('start')}>Start</Button>
+      <Button variant="ghost" size="sm" disabled={blocked || !agent || options.dispatchBlocked} onPress={() => start('dispatch')}>Dispatch</Button>
+      <Button variant="ghost" size="sm" disabled={task.onOtherBranch} onPress={() => openTask(task)}>Open</Button>
+    </Row>
+    {!agent ? <Text muted size="xs">No accepted agents in the Agents setting.</Text> : null}
+    {options.dispatchBlocked ? <Text muted size="xs">{DISPATCH_UNAVAILABLE}</Text> : null}
+    {failedOpen ? <Callout tone="danger" title="Could not open the task">{failedOpen.message}</Callout> : null}
+    {result?.kind === 'confirm' ? <Confirmation value={result} agents={options.agents} /> : null}
+    {result?.kind === 'error' ? <Callout tone="danger" title={result.title}>{result.message}</Callout> : null}
+    {result?.kind === 'done' ? <Callout tone="success" title={result.title}>The task's status was not changed.</Callout> : null}
+  </Stack>
+}
+
+// A pressable row cannot hold controls, so an open task is a second row under its own.
+function taskRows(task: Task, board: Board, options: PanelOptions) {
+  const key = keyOf(task)
+  const open = read(opened) === key
+  const toggle = () => {
+    set(opened, open ? null : key)
+    if (open) { set(feedback, null); set(openError, null) }
+  }
+  const row = <ListItem key={key} current={open} onPress={toggle}>
+    <Row justify="between" gap="sm">
+      <Text truncate>{task.title}</Text>
+      {open ? null : <Box shrink={false}><Text muted size="xs">{`${task.priority?.toLowerCase() === 'high' ? 'high · ' : ''}${task.id}`}</Text></Box>}
+    </Row>
+  </ListItem>
+  return open ? [row, <ListItem key={`${key}:open`}><TaskDetails task={task} board={board} options={options} /></ListItem>] : [row]
+}
+
+export default function Panel() {
+  const value = read(snapshot)
+  if (value.state === 'loading') return <EmptyState title="Loading Backlog.md…" />
+  if (value.state !== 'ready') return <Stack gap="md">
+    <EmptyState title={titles[value.state]} description={value.message} />
+    {value.state === 'cli-missing' ? <Markdown content="Install Backlog.md 2.x, or set **backlogPath** to the absolute path of its executable in the plugin settings." /> : null}
+  </Stack>
+  const { board, options } = value
+  const query = read(search)
+  const sections = statusSections(board, options.showDone)
+  const current = currentFilters(board, sections.flatMap(section => section.tasks))
+  const shown = sections
+    .map(section => ({ status: section.status, tasks: section.tasks.filter(task => matchesSearch(task, query) && matchesFilters(task, current.filters)) }))
+    .filter(section => section.tasks.length)
+  return <Stack gap="md">
+    <Input key="search" label="Search tasks" labelHidden type="search" placeholder="Search tasks" value={query} onChange={text => set(search, text)} />
+    <FiltersPanel root={board.root} current={current} />
+    {shown.length ? null : sections.length
+      ? <EmptyState title="No matching tasks" description="Change the search or clear the filters." />
+      : <EmptyState title="No tasks to show" description={options.showDone ? 'This board has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} />}
+    {shown.map(section => <Collapsible key={section.status} title={section.status} description={String(section.tasks.length)} defaultOpen>
+      <List label={`${section.status} tasks`}>{section.tasks.flatMap(task => taskRows(task, board, options))}</List>
+    </Collapsible>)}
+  </Stack>
+}
