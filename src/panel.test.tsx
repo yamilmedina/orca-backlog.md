@@ -66,7 +66,7 @@ test('opens one card at a time and closes it on a second press', async () => {
   const view = await draw()
   await view.press(row('TASK-12'))
   assert.equal(view.find(row('TASK-12'))!.props.current, true)
-  assert.match(details(view, 'TASK-12')!.text, /^Public beta · 0\/3 checks Start Dispatch Open$/)
+  assert.match(details(view, 'TASK-12')!.text, /^Public beta · 0\/3 checks Dispatch Open$/)
   assert.equal(view.findAll(start('TASK-12')).length, 1)
   assert.equal(view.find(start('TASK-12'))!.props.variant, 'solid')
   await view.press(row('TASK-16'))
@@ -125,24 +125,72 @@ test('confirms in the open task, prepares again for another agent, then creates'
   await clean(view)
 })
 
-test('keeps the confirmation on screen while it prepares or creates, so focus stays put', async () => {
-  let calls = 0
-  const view = await draw(ready(), {
-    'tasks.prepare': async () => { if (calls++) await delay(100); return preview() },
-    'tasks.confirm': async () => { await delay(100); return { created: true } }
-  })
-  await view.press(row('TASK-12'))
+// Focus stays only on an element that is neither replaced nor disabled.
+test('keeps one Start in the card header, the same element open or closed', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': preview() })
+  const closed = view.find(start('TASK-15'))!
+  await view.press(start('TASK-15'))
+  for (const open of [true, false]) {
+    const now = view.findAll(start('TASK-15'))
+    assert.deepEqual(now.map(item => [item.path, item.props.variant]), [[closed.path, open ? 'solid' : 'outline']])
+    assert.ok(!now[0]!.path.startsWith(details(view, 'TASK-15')?.path ?? 'none'))
+    if (open) await view.press(row('TASK-15'))
+  }
+  await clean(view)
+})
+
+const controls = [button('Dispatch'), button('Create worktree'), button('Cancel'), { type: 'Select', label: 'Agent' }]
+
+test('disables nothing while it prepares or creates, and ignores presses meanwhile', async () => {
+  let slow = false
+  const answer = async <T,>(value: T) => { if (slow) await delay(150); return value }
+  const view = await draw(ready(), { 'tasks.prepare': () => answer(preview()), 'tasks.confirm': () => answer({ created: true }) })
   await view.press(start('TASK-12'))
-  for (const act of [() => view.select({ type: 'Select', label: 'Agent' }, 'codex'), () => view.press(button('Create worktree'))]) {
+  slow = true
+  for (const [act, prepares, confirms] of [[() => view.press(button('Dispatch')), 2, 0], [() => view.press(button('Create worktree')), 2, 1]] as const) {
     const pending = act()
     await delay(30)
-    assert.equal(view.find(button('Create worktree'))!.disabled, true)
-    assert.equal(view.find(button('Cancel'))!.disabled, true)
-    await pending
-    await delay(150)
+    for (const query of [start('TASK-12'), start('TASK-15'), ...controls]) assert.equal(view.find(query)!.disabled, false, JSON.stringify(query))
+    const others = [start('TASK-12'), button('Dispatch'), button('Create worktree'), button('Cancel')].map(query => view.press(query))
+    await Promise.all([pending, ...others])
+    await delay(400)
     await view.settled()
+    assert.equal(inputs(view, 'tasks.prepare').length, prepares)
+    assert.equal(inputs(view, 'tasks.confirm').length, confirms)
   }
   assert.ok(view.find({ type: 'Callout', label: 'Worktree created' }))
+  await clean(view)
+})
+
+test('starts nothing from a closed Start while another action is being prepared', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': async () => { await delay(150); return preview() } })
+  const first = view.press(start('TASK-12'))
+  await delay(30)
+  await Promise.all([first, view.press(start('TASK-15'))])
+  await delay(300)
+  await view.settled()
+  assert.deepEqual(inputs(view, 'tasks.prepare'), [{ project: null, id: 'TASK-12', agent: 'claude', action: 'start' }])
+  assert.equal(details(view, 'TASK-15'), null)
+  assert.match(details(view, 'TASK-12')!.text, /Start in a new worktree\?/)
+  await clean(view)
+})
+
+test('prepares for the last agent chosen, one call at a time', async () => {
+  let running = 0
+  let most = 0
+  const view = await draw(ready({}, { agents: ['claude', 'codex', 'gemini'] }), {
+    'tasks.prepare': async () => { most = Math.max(most, ++running); await delay(100); running--; return preview() }
+  })
+  await view.press(start('TASK-12'))
+  const agent = { type: 'Select', label: 'Agent' }
+  const first = view.select(agent, 'codex')
+  await delay(30)
+  await Promise.all([first, view.select(agent, 'gemini')])
+  await delay(400)
+  await view.settled()
+  assert.equal(most, 1)
+  assert.deepEqual(inputs(view, 'tasks.prepare').map(input => (input as { agent: string }).agent), ['claude', 'codex', 'gemini'])
+  assert.equal(view.valueOf(agent), 'gemini')
   await clean(view)
 })
 
@@ -270,6 +318,20 @@ test('retries a failed read once, keeping the board, the open task and the confi
   await clean(view)
 })
 
+test('retries a failed first read once', async () => {
+  let calls = 0
+  const view = await draw(ready(), {
+    'tasks.get': () => {
+      if (++calls === 1) throw hostError('timeout', 'The worker did not answer.')
+      return served
+    }
+  })
+  await rest(view)
+  assert.equal(calls, 2)
+  assert.ok(view.find(row('TASK-12')))
+  await clean(view)
+})
+
 test('shows the error when the retry fails too, as for a board that is too large', async () => {
   let calls = 0
   let fail = false
@@ -326,6 +388,49 @@ test('shows a single edit in under a second', async () => {
     await delay(10)
     await view.settled()
   }
+  await clean(view)
+})
+
+test('keeps the action being prepared when the agent changes meanwhile', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': async () => { await delay(100); return preview() } })
+  await view.press(start('TASK-12'))
+  const first = view.press(button('Dispatch'))
+  await delay(30)
+  await Promise.all([first, view.select({ type: 'Select', label: 'Agent' }, 'codex')])
+  await delay(400)
+  await view.settled()
+  assert.deepEqual(inputs(view, 'tasks.prepare').at(-1), { project: null, id: 'TASK-12', agent: 'codex', action: 'dispatch' })
+  await clean(view)
+})
+
+test('keeps the confirmation and the agent as they are while it creates', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': preview(), 'tasks.confirm': async () => { await delay(200); return { created: true } } })
+  await view.press(start('TASK-12'))
+  const creating = view.press(button('Create worktree'))
+  await delay(30)
+  const others = [view.press(button('Cancel')), view.select({ type: 'Select', label: 'Agent' }, 'codex')]
+  await delay(30)
+  assert.ok(view.find(button('Create worktree')))
+  await Promise.all([creating, ...others])
+  await delay(300)
+  await view.settled()
+  assert.equal(view.persisted.plugin.agent ?? '', '')
+  await view.press(start('TASK-15'))
+  assert.deepEqual(inputs(view, 'tasks.prepare').map(input => (input as { agent: string }).agent), ['claude', 'claude'])
+  await clean(view)
+})
+
+test('draws 200 of 1000 tasks, counts them all and searches them all', async () => {
+  const many = (status: string, from: number, count: number) => Array.from({ length: count }, (_, index) => task(`TASK-${from + index}`, `Made-up task ${from + index}`, { status }))
+  const view = await draw(ready({ tasks: [...many('In Progress', 1000, 400), ...many('To Do', 1, 150), ...many('In Review', 2000, 450)] }))
+  assert.equal(rows(view).length, 200)
+  // In section order: all of To Do, then the start of In Progress.
+  assert.deepEqual([rows(view)[0], rows(view)[149], rows(view)[150], rows(view)[199]], ['/TASK-1', '/TASK-150', '/TASK-1000', '/TASK-1049'])
+  assert.deepEqual(view.findAll({ type: 'Collapsible' }).filter(item => item.label !== 'Filters').map(item => [item.label, item.props.description]), [['To Do', '150'], ['In Progress', '400'], ['In Review', '450']])
+  assert.ok(view.find({ type: 'Text', text: 'Showing 200 of 1000 tasks. Search or filter to see the others.' }))
+  await view.type({ label: 'Search tasks' }, 'TASK-2449', { replace: true })
+  assert.deepEqual(rows(view), ['/TASK-2449'])
+  assert.equal(view.find({ type: 'Text', text: /Showing/ }), null)
   await clean(view)
 })
 

@@ -19,7 +19,13 @@ export type Feedback = { key: string } & (
 export const feedback = atom<Feedback | null>(null)
 // Separate, so opening a task to read it keeps a confirmation that is waiting.
 const openError = atom<{ key: string; message: string } | null>(null)
+// Checked by the handlers, not shown as `disabled`: disabling a focused control drops its focus.
 const busy = atom(false)
+let creating = false
+// An agent chosen during a prepare. The worker keeps whichever prepare ends last, so they take turns.
+let queued: string | null = null
+// Orca draws nothing past 5,000 nodes, and a closed card is 12.
+const MAX_CARDS = 200
 
 const titles: Record<Problem, string> = {
   'no-workspace': 'No workspace selected', 'no-backlog': 'No Backlog.md found', 'unsupported-layout': 'Board layout not supported',
@@ -61,8 +67,7 @@ export function setup(ctx: PanelContext): void {
   }
   const failure = (error: unknown): Snapshot => ({ state: 'cli-error', message: message(error) })
   const load = () => ask().catch(async error => {
-    // One failed read must not throw away a board, and with it the open task and its confirmation.
-    if (read(snapshot).state !== 'ready') return failure(error)
+    // Retried once, so that one failed read does not replace a board, its open task and confirmation.
     await wait(RETRY_DELAY_MS)
     return ask().catch(failure)
   })
@@ -91,11 +96,12 @@ async function openTask(task: Task): Promise<void> {
 }
 
 async function prepare(input: ActionInput): Promise<void> {
+  if (read(busy)) return
   const key = keyOf(input)
   const root = rootOf(read(snapshot))
   set(busy, true)
   set(openError, null)
-  // A confirmation being replaced stays on screen, disabled, so keyboard focus is not lost.
+  // A confirmation being replaced stays on screen, so its focused control is not removed.
   const shown = read(feedback)
   if (!(shown?.kind === 'confirm' && shown.key === key)) set(feedback, null)
   try {
@@ -104,6 +110,16 @@ async function prepare(input: ActionInput): Promise<void> {
   } catch (error) {
     if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'error', title: 'Could not prepare the action', message: message(error) })
   } finally { set(busy, false) }
+  const agent = queued
+  queued = null
+  if (agent && agent !== input.agent && rootOf(read(snapshot)) === root) await prepare({ ...input, agent })
+}
+
+function chooseAgent(input: ActionInput, agent: string): void {
+  if (creating) return
+  set(chosenAgent, agent)
+  if (read(busy)) queued = agent
+  else void prepare({ ...input, agent })
 }
 
 async function confirm(key: string, preview: ActionPreview): Promise<void> {
@@ -111,12 +127,13 @@ async function confirm(key: string, preview: ActionPreview): Promise<void> {
   const root = rootOf(read(snapshot))
   const worktree = preview.target.kind === 'worktree'
   set(busy, true)
+  creating = true
   try {
     await plugin.request('tasks.confirm', { token: preview.token })
     if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'done', title: worktree ? 'Worktree created' : 'Command started' })
   } catch (error) {
     if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'error', title: worktree ? 'Could not create the worktree' : 'Could not run the command', message: message(error) })
-  } finally { set(busy, false) }
+  } finally { set(busy, false); creating = false }
 }
 
 function Confirmation({ value, agents }: { value: Extract<Feedback, { kind: 'confirm' }>; agents: string[] }) {
@@ -127,12 +144,12 @@ function Confirmation({ value, agents }: { value: Extract<Feedback, { kind: 'con
     <KeyValue items={[{ label: 'Project', value: preview.project },
       target.kind === 'worktree' ? { label: 'Worktree', value: target.name } : { label: 'Command', value: target.command, code: true }]} />
     {/* A confirmation is only valid for the call it showed, so another agent needs a new one. */}
-    <Select label="Agent" value={input.agent} options={agents.map(agent => ({ value: agent, label: agent }))} disabled={read(busy)}
-      onChange={agent => { set(chosenAgent, agent); void prepare({ ...input, agent }) }} />
+    <Select label="Agent" value={input.agent} options={agents.map(agent => ({ value: agent, label: agent }))}
+      onChange={agent => chooseAgent(input, agent)} />
     <Collapsible title="Details"><Code block>{preview.call}</Code></Collapsible>
     <Row gap="sm" wrap>
-      <Button variant="solid" tone="accent" size="sm" disabled={read(busy)} onPress={() => confirm(value.key, preview)}>{target.kind === 'worktree' ? 'Create worktree' : 'Run command'}</Button>
-      <Button variant="ghost" size="sm" disabled={read(busy)} onPress={() => set(feedback, null)}>Cancel</Button>
+      <Button variant="solid" tone="accent" size="sm" onPress={() => confirm(value.key, preview)}>{target.kind === 'worktree' ? 'Create worktree' : 'Run command'}</Button>
+      <Button variant="ghost" size="sm" onPress={() => { if (!read(busy)) set(feedback, null) }}>Cancel</Button>
     </Row>
   </Stack>
 }
@@ -141,7 +158,6 @@ function TaskDetails({ task, board, options }: { task: Task; board: Board; optio
   const key = keyOf(task)
   const project = board.projects.find(item => item.key === task.project)
   const agent = agentFor(options)
-  const blocked = task.onOtherBranch || read(busy)
   const result = read(feedback)?.key === key ? read(feedback) : null
   const failedOpen = read(openError)?.key === key ? read(openError) : null
   // What the card's muted line leaves out.
@@ -149,13 +165,12 @@ function TaskDetails({ task, board, options }: { task: Task; board: Board; optio
     project?.milestones.find(item => item.id === task.milestone)?.title ?? task.milestone, isHigh(task) ? null : task.priority,
     task.criteria.total ? `${task.criteria.done}/${task.criteria.total} checks` : null
   ].filter(Boolean).join(' · ')
-  const start = (action: ActionInput['action']) => prepare({ project: task.project, id: task.id, agent: agent!, action })
+  const dispatch = () => prepare({ project: task.project, id: task.id, agent: agent!, action: 'dispatch' })
   return <Stack gap="sm">
     {facts ? <Text muted size="xs">{facts}</Text> : null}
     {task.onOtherBranch ? <Callout tone="warning">{OTHER_BRANCH}</Callout> : null}
     <Row gap="sm" wrap>
-      <Button key={`${key}:start`} variant="solid" tone="accent" size="sm" disabled={blocked || !agent} onPress={() => start('start')}>Start</Button>
-      <Button variant="ghost" size="sm" disabled={blocked || !agent || options.dispatchBlocked} onPress={() => start('dispatch')}>Dispatch</Button>
+      <Button variant="ghost" size="sm" disabled={task.onOtherBranch || !agent || options.dispatchBlocked} onPress={dispatch}>Dispatch</Button>
       <Button variant="ghost" size="sm" disabled={task.onOtherBranch} onPress={() => openTask(task)}>Open</Button>
     </Row>
     {!agent ? <Text muted size="xs">No accepted agents in the Agents setting.</Text> : null}
@@ -177,6 +192,7 @@ function taskCard(task: Task, board: Board, options: PanelOptions) {
     if (open) { set(feedback, null); set(openError, null) }
   }
   const startHere = () => {
+    if (read(busy)) return
     set(opened, key)
     return prepare({ project: task.project, id: task.id, agent: agent!, action: 'start' })
   }
@@ -192,9 +208,10 @@ function taskCard(task: Task, board: Board, options: PanelOptions) {
           </ListItem>
         </List>
       </Box>
-      {open ? null : <Box shrink={false} paddingY="xs">
-        <Button key={`${key}:start`} variant="outline" size="sm" disabled={task.onOtherBranch || read(busy) || !agent} onPress={startHere}>Start</Button>
-      </Box>}
+      {/* The one Start, here open or closed: a button that moves or is replaced loses focus. */}
+      <Box shrink={false} paddingY="xs">
+        <Button key={`${key}:start`} variant={open ? 'solid' : 'outline'} tone="accent" size="sm" disabled={task.onOtherBranch || !agent} onPress={startHere}>Start</Button>
+      </Box>
     </Box>
     {open ? <Box key={`${key}:open`} paddingX="sm" paddingY="xs">
       <TaskDetails task={task} board={board} options={options} />
@@ -216,14 +233,22 @@ export default function Panel() {
   const shown = sections
     .map(section => ({ status: section.status, tasks: section.tasks.filter(task => matchesSearch(task, query) && matchesFilters(task, current.filters)) }))
     .filter(section => section.tasks.length)
+  let room = MAX_CARDS
+  const drawn = shown.map(section => {
+    const tasks = section.tasks.slice(0, room)
+    room -= tasks.length
+    return { status: section.status, total: section.tasks.length, tasks }
+  })
+  const total = shown.reduce((sum, section) => sum + section.tasks.length, 0)
   return <Stack gap="md">
     <Input key="search" label="Search tasks" labelHidden type="search" placeholder="Search tasks" value={query} onChange={text => set(search, text)} />
     <FiltersPanel root={board.root} current={current} />
     {shown.length ? null : sections.length
       ? <EmptyState title="No matching tasks" description="Change the search or clear the filters." />
       : <EmptyState title="No tasks to show" description={options.showDone ? 'This board has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} />}
-    {shown.map(section => <Collapsible key={section.status} title={section.status} description={String(section.tasks.length)} defaultOpen>
+    {drawn.map(section => <Collapsible key={section.status} title={section.status} description={String(section.total)} defaultOpen>
       <Stack gap="sm">{section.tasks.map(task => taskCard(task, board, options))}</Stack>
     </Collapsible>)}
+    {total > MAX_CARDS ? <Text muted size="xs">{`Showing ${MAX_CARDS} of ${total} tasks. Search or filter to see the others.`}</Text> : null}
   </Stack>
 }
