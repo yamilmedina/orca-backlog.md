@@ -60,9 +60,11 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
   }
 
   const open = async (token: number) => {
+    const current = () => !stopped && token === generation
+    // A newer open is coming. It replaces the source, which may already be newer than this request.
+    if (!current()) return
     await source?.close()
     source = undefined
-    const current = () => !stopped && token === generation
     if (!current()) return
     try {
       settings = await readSettings()
