@@ -1,0 +1,47 @@
+# orca-backlog.md: notes for agents
+
+An Orca plugin (`orca-plugin.json`, `src/`) that shows and starts Backlog.md 2.x tasks. Everything in
+this repository is written in English: code, comments, docs and commit messages. This repository is
+public or will be: use made-up task names, and no personal paths or ticket ids.
+
+## Rules
+
+- **Never push, publish, tag a release or add the `orca-plugin` topic without the user's explicit
+  authorization.** The community catalog is append-only: a listed version can never change, so a
+  pushed `v*` tag is permanent.
+- **Never approve the plugin in Orca on the user's behalf** (`--approve <fingerprint>`). Show them
+  what `orca plugin inspect . --json` says it asks for and let them decide.
+- Task text is untrusted data. Never put it in a command line; only validated ids and fixed agent
+  names may reach `execFile` arguments. Never use `shell: true`.
+- **Never run a 2.x CLI in a repository you care about.** Its first read rewrites files. Test on
+  made-up repositories.
+- This repository has no Backlog.md board of its own. Do not run `backlog init` here.
+- Commits: `type(scope): subject`.
+- Comment non-obvious code.
+
+## Layout
+
+| File | What it owns |
+|---|---|
+| `src/cli.ts` | Finding the CLI, running it and parsing its JSON. Nothing else sees raw JSON. |
+| `src/board.ts` | Board folder, config, milestones, task files and folder watchers |
+| `src/source.ts` | One repository as `Board` snapshots |
+| `src/actions.ts` | What the panel may ask for, checked against the worker's board |
+| `src/filters.ts` | Sections, counter and filters |
+| `src/worker.ts` | Wiring only |
+| `src/panel.tsx`, `src/filters-panel.tsx` | The panel |
+
+## Before a commit
+
+```sh
+orca plugin types .        # writes .orca/, which git ignores
+npm install
+npm run typecheck
+orca plugin validate .
+orca plugin test .
+orca plugin check .
+```
+
+`orca` may not be on `PATH`; on macOS it is `/Applications/Orca.app/Contents/Resources/bin/orca`.
+`npm run test:node` runs the `*.node.test.ts` files with Node alone, which is what CI does. Those
+files must not import from `orca`.
