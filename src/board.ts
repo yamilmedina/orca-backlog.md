@@ -154,28 +154,42 @@ export async function taskFile(root: string, folder: string, id: string): Promis
 export async function watchBoard(root: string, location: BoardLocation, handlers: { onData(): void; onLayout(): void }, delayMs = 150): Promise<() => void> {
   let closed = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  let milestones: FSWatcher | undefined
-  const watchers: FSWatcher[] = []
+  // One watcher per folder, opened when the folder exists.
+  const watchers = new Map<string, FSWatcher>()
+  const drop = (path: string) => { watchers.get(path)?.close(); watchers.delete(path) }
   const close = () => {
     closed = true
     clearTimeout(timer)
-    milestones?.close()
-    for (const watcher of watchers) watcher.close()
+    for (const path of [...watchers.keys()]) drop(path)
   }
   const schedule = () => {
     if (closed) return
     clearTimeout(timer)
     timer = setTimeout(() => void check(), delayMs)
   }
-  const open = (path: string, onEvent: (name: string | null, event: string) => void): FSWatcher | undefined => {
+  const open = (path: string, onEvent: (name: string | null, event: string) => void) => {
+    if (closed || watchers.has(path)) return
     try {
       const watcher = watch(path, (event, name) => onEvent(name === null ? null : String(name), event))
-      watcher.on('error', schedule)
-      return watcher
-    } catch { return undefined }
+      watcher.on('error', () => { drop(path); schedule() })
+      watchers.set(path, watcher)
+    } catch { /* The folder does not exist yet. */ }
   }
-  const armMilestones = () => {
-    if (!closed && !milestones && location.kind === 'board') milestones = open(join(root, location.folder, 'milestones'), schedule)
+  // A replaced folder leaves its old watcher pointing at nothing, so a rename drops it.
+  const arm = () => {
+    open(root, (name, event) => {
+      if (name !== null && !FOLDERS.includes(name) && name !== ROOT_CONFIG) return
+      if (event === 'rename' && name !== null) drop(join(root, name))
+      schedule()
+    })
+    for (const folder of FOLDERS) {
+      const milestones = join(root, folder, 'milestones')
+      open(join(root, folder), (name, event) => {
+        if (event === 'rename' && name === 'milestones') drop(milestones)
+        if (name === null || name === 'config.yml' || name === 'milestones' || name === folder) schedule()
+      })
+      open(milestones, schedule)
+    }
   }
   const check = async () => {
     const now = await locateBoard(root)
@@ -185,21 +199,10 @@ export async function watchBoard(root: string, location: BoardLocation, handlers
       handlers.onLayout()
       return
     }
-    armMilestones()
+    arm()
     handlers.onData()
   }
-  const names = [...FOLDERS, ROOT_CONFIG]
-  const atRoot = open(root, name => { if (name === null || names.includes(name)) schedule() })
-  if (atRoot) watchers.push(atRoot)
-  for (const folder of FOLDERS) {
-    const watcher = open(join(root, folder), (name, event) => {
-      // A replaced folder leaves the old watcher pointing at nothing.
-      if (event === 'rename' && name === 'milestones') { milestones?.close(); milestones = undefined }
-      if (name === null || name === 'config.yml' || name === 'milestones' || name === folder) schedule()
-    })
-    if (watcher) watchers.push(watcher)
-  }
-  armMilestones()
+  arm()
   // Catches a change made between locating the board and watching it.
   schedule()
   return close

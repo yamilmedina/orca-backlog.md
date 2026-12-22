@@ -99,6 +99,8 @@ test('reports config edits and layout changes, also after the folder is recreate
   const closeAgain = await watchBoard(root, await locateBoard(root), { onData: () => {}, onLayout: () => later.push('layout') }, 20)
   try {
     await mkdir(join(root, 'backlog'))
+    // The folder is seen first, and its config arrives later.
+    await delay(300)
     await writeFile(join(root, 'backlog/config.yml'), config)
     await until(() => later.length > 0)
   } finally { closeAgain() }

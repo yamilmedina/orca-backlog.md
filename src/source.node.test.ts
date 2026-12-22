@@ -80,9 +80,10 @@ test('says why there is no board, without starting the CLI', async () => {
     [{ 'backlog/config.yml': config }, false, 'cli-missing']
   ] as const) {
     const root = await repo({ ...files })
-    const { latest } = await open(root, found)
+    const { latest, stale } = await open(root, found)
     await until(() => latest()?.state === state)
-    await delay(100)
+    await delay(500)
+    assert.equal(stale(), 0)
     assert.equal(await exists(join(root, 'watch.pid')), false)
   }
 })

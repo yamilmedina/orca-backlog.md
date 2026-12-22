@@ -82,10 +82,11 @@ export async function openSource(root: string, options: {
   if (location.kind === 'unsupported') emit({ state: 'unsupported-layout', message: UNSUPPORTED })
   else if (location.kind === 'none') emit({ state: 'no-backlog', message: 'This repository has no Backlog.md board in backlog/ or .backlog/.' })
   else {
+    // A later change to the config is the cue to try a failed read again.
+    startedWith = await config()
     const binary = await resolveBacklog(options.backlogPath, options.io)
     if (!binary) fail('cli-missing', 'Backlog CLI not found. Install Backlog.md 2.x or set backlogPath to its executable.')
     else {
-      startedWith = await config()
       await reread()
       try {
         stopCli = watchTasks(binary, root, {
