@@ -41,22 +41,44 @@ function show(next: Snapshot): void {
   set(snapshot, next)
 }
 
+// Orca allows 120 panel requests in 10 seconds. This spacing lets signals use 50 of them.
+const SPACING_MS = 200
+const RETRY_DELAY_MS = 500
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
 export function setup(ctx: PanelContext): void {
-  let asked = 0
-  let answered = 0
-  // Orca drops a post over 256 KiB, so the worker only signals and the board comes as an answer.
-  const refresh = () => {
-    const request = ++asked
-    const take = (value: Snapshot) => {
-      // Answers can arrive out of order: an older one must not replace a newer one.
-      if (ctx.signal.aborted || request < answered) return
-      answered = request
-      show(value)
-    }
-    void plugin.request('tasks.get').then(take).catch(error => take({ state: 'cli-error', message: message(error) }))
+  let asking = false
+  let signalled = false
+  let lastAsked = 0
+  const ask = async () => {
+    const early = lastAsked + SPACING_MS - Date.now()
+    // No timer when none is due, so the first board is asked for before the first draw settles.
+    if (early > 0) await wait(early)
+    lastAsked = Date.now()
+    return plugin.request('tasks.get')
   }
-  ctx.subscriptions.push(plugin.on('tasks.changed', refresh))
-  refresh()
+  const failure = (error: unknown): Snapshot => ({ state: 'cli-error', message: message(error) })
+  const load = () => ask().catch(async error => {
+    // One failed read must not throw away a board, and with it the open task and its confirmation.
+    if (read(snapshot).state !== 'ready') return failure(error)
+    await wait(RETRY_DELAY_MS)
+    return ask().catch(failure)
+  })
+  // Orca drops a post over 256 KiB, so the worker only signals and the board comes as an answer.
+  // One request at a time: signals that arrive meanwhile are covered by one more afterwards.
+  const refresh = async () => {
+    signalled = true
+    if (asking) return
+    asking = true
+    while (signalled && !ctx.signal.aborted) {
+      signalled = false
+      const next = await load()
+      if (!ctx.signal.aborted) show(next)
+    }
+    asking = false
+  }
+  ctx.subscriptions.push(plugin.on('tasks.changed', () => void refresh()))
+  void refresh()
 }
 
 async function openTask(task: Task): Promise<void> {

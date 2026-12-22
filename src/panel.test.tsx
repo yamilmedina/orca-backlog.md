@@ -14,9 +14,15 @@ function draw(snapshot: Snapshot = ready(), requests: MockRequests = {}) {
   return mount(panel, { host: mockHost({ requests: { 'tasks.get': () => served, ...requests } }) })
 }
 
-function publish(view: View, snapshot: Snapshot) {
+function signal(view: View, snapshot: Snapshot) {
   served = snapshot
   return view.post('tasks.changed', null)
+}
+
+// Signals, then waits past the spacing between requests until the answer is drawn.
+async function publish(view: View, snapshot: Snapshot) {
+  await signal(view, snapshot)
+  await rest(view, 250)
 }
 
 async function clean(view: View) {
@@ -211,25 +217,89 @@ test('keeps filters closed, names the active ones and remembers them per board',
   await clean(view)
 })
 
-test('asks for the board on each signal, and keeps the newest answer', async () => {
-  let calls = 0
-  const titled = (title: string) => ready({ tasks: [task('TASK-1', title)] })
+// Waits past the spacing between requests and any retry, then for the panel to redraw.
+async function rest(view: View, ms = 800) {
+  await delay(ms)
+  await view.settled()
+}
+
+const titled = (title: string) => ready({ tasks: [task('TASK-1', title)] })
+
+test('retries a failed read once, keeping the board, the open task and the confirmation', async () => {
+  let fail = 0
   const view = await draw(ready(), {
-    // The second answer is slow and arrives after the third.
-    'tasks.get': async () => {
-      const call = ++calls
-      if (call === 2) await delay(150)
-      return titled(`Answer ${call}`)
+    'tasks.get': () => {
+      if (fail-- > 0) throw hostError('timeout', 'The worker did not answer.')
+      return served
+    },
+    'tasks.prepare': preview()
+  })
+  await view.press(row('TASK-12'))
+  await view.press(button('Start'))
+  fail = 1
+  await publish(view, ready({ tasks: [...board.tasks, task('TASK-31', 'New one')] }))
+  await rest(view)
+  assert.ok(view.find(button('Create worktree')))
+  assert.ok(view.find(row('TASK-31')))
+  await clean(view)
+})
+
+test('shows the error when the retry fails too, as for a board that is too large', async () => {
+  let calls = 0
+  let fail = false
+  const view = await draw(ready(), {
+    'tasks.get': () => {
+      calls++
+      if (fail) throw hostError('invalid_params', 'The answer is too large.')
+      return served
     }
   })
-  const slow = view.post('tasks.changed', null)
-  await delay(20)
-  const fast = view.post('tasks.changed', null)
-  await Promise.all([slow, fast])
-  await delay(250)
-  await view.settled()
+  fail = true
+  await view.post('tasks.changed', null)
+  await rest(view, 1200)
   assert.equal(calls, 3)
-  assert.match(view.find(row('TASK-1'))!.text, /Answer 3/)
+  assert.match(view.find({ type: 'EmptyState' })!.text, /too large/)
+  await clean(view)
+})
+
+test('asks for one board at a time, spaced, and ends on the latest', async () => {
+  const starts: number[] = []
+  let running = 0
+  let most = 0
+  const view = await draw(ready(), {
+    'tasks.get': async () => {
+      starts.push(Date.now())
+      most = Math.max(most, ++running)
+      const value = served
+      await delay(50)
+      running--
+      return value
+    }
+  })
+  await rest(view)
+  const posted: Promise<unknown>[] = []
+  for (let edit = 1; edit <= 20; edit++) {
+    posted.push(signal(view, titled(`Signal ${edit}`)))
+    await delay(10)
+  }
+  await Promise.all(posted)
+  await rest(view)
+  assert.equal(most, 1)
+  // Orca allows 120 requests in 10 seconds, and the presses need some of them.
+  for (let index = 1; index < starts.length; index++) assert.ok(starts[index]! - starts[index - 1]! >= 190, `requests ${starts[index]! - starts[index - 1]!} ms apart`)
+  assert.match(view.find(row('TASK-1'))!.text, /Signal 20/)
+  await clean(view)
+})
+
+test('shows a single edit in under a second', async () => {
+  const view = await draw()
+  const began = Date.now()
+  await signal(view, titled('Edited'))
+  while (!view.find({ type: 'ListItem', text: /Edited/ })) {
+    assert.ok(Date.now() - began < 1000, 'not drawn within a second')
+    await delay(10)
+    await view.settled()
+  }
   await clean(view)
 })
 
