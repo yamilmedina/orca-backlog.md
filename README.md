@@ -71,6 +71,7 @@ The plugin runs as a `trusted-worker`: its code runs in a Node.js process with y
 - Tasks that exist only on another branch are listed. Their actions are disabled, because this checkout has no file for them.
 - A dispatched agent works on the board in its own worktree. Its status changes show up there, and reach the checkout you dispatched from when its branch is merged.
 - **Start** and **Dispatch** create the worktree from your project's default base. A task that is not committed there is not in the new worktree.
+- The panel can show about 2,500 tasks, the last status included. Orca allows 10,000 objects in one message, and a larger board shows an error instead.
 - Dispatch is unavailable while `startCommand` is set.
 - The last configured status counts as done, whatever its name.
 - `config.yml` is read by a small parser that understands flow lists (on one line or several) and block lists, but not YAML anchors, aliases or block scalars.

@@ -42,17 +42,21 @@ function show(next: Snapshot): void {
 }
 
 export function setup(ctx: PanelContext): void {
-  let receivedUpdate = false
-  ctx.subscriptions.push(plugin.on('tasks.changed', value => {
-    receivedUpdate = true
-    show(value)
-  }))
-  // A watch update can arrive before the initial request resolves; keep the newer value.
-  void plugin.request('tasks.get').then(value => {
-    if (!ctx.signal.aborted && !receivedUpdate) show(value)
-  }).catch(error => {
-    if (!ctx.signal.aborted && !receivedUpdate) show({ state: 'cli-error', message: message(error) })
-  })
+  let asked = 0
+  let answered = 0
+  // Orca drops a post over 256 KiB, so the worker only signals and the board comes as an answer.
+  const refresh = () => {
+    const request = ++asked
+    const take = (value: Snapshot) => {
+      // Answers can arrive out of order: an older one must not replace a newer one.
+      if (ctx.signal.aborted || request < answered) return
+      answered = request
+      show(value)
+    }
+    void plugin.request('tasks.get').then(take).catch(error => take({ state: 'cli-error', message: message(error) }))
+  }
+  ctx.subscriptions.push(plugin.on('tasks.changed', refresh))
+  refresh()
 }
 
 async function openTask(task: Task): Promise<void> {

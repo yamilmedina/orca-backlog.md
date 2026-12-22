@@ -6,8 +6,18 @@ import type { Snapshot } from './protocol.ts'
 
 type View = Awaited<ReturnType<typeof mount>>
 
-const draw = (snapshot: Snapshot = ready(), requests: MockRequests = {}, persisted?: Record<string, unknown>) =>
-  mount(panel, { host: mockHost({ requests: { 'tasks.get': snapshot, ...requests } }), ...(persisted ? { persisted: { plugin: persisted } } : {}) })
+// What the stand-in worker holds now. The panel is only told that it changed.
+let served: Snapshot
+
+function draw(snapshot: Snapshot = ready(), requests: MockRequests = {}) {
+  served = snapshot
+  return mount(panel, { host: mockHost({ requests: { 'tasks.get': () => served, ...requests } }) })
+}
+
+function publish(view: View, snapshot: Snapshot) {
+  served = snapshot
+  return view.post('tasks.changed', null)
+}
 
 async function clean(view: View) {
   assert.deepEqual(view.errors, [])
@@ -29,7 +39,7 @@ test('draws one line per task under the statuses that have tasks, without the fi
   assert.equal(view.find(row('TASK-12'))!.text, 'Add login rate limit high · TASK-12')
   assert.equal(view.find(row('TASK-15'))!.text, 'Export reports as CSV TASK-15')
   assert.equal(view.find({ type: 'Button' }), null)
-  await view.post('tasks.changed', ready({}, { showDone: true }))
+  await publish(view, ready({}, { showDone: true }))
   assert.ok(view.find(row('TASK-30')))
   await clean(view)
 })
@@ -134,9 +144,9 @@ test('keeps a confirmation through board updates and drops it with another board
   const view = await draw(ready(), { 'tasks.prepare': preview() })
   await view.press(row('TASK-12'))
   await view.press(button('Start'))
-  await view.post('tasks.changed', ready({ tasks: [...board.tasks, task('TASK-31', 'New one')] }))
+  await publish(view, ready({ tasks: [...board.tasks, task('TASK-31', 'New one')] }))
   assert.ok(view.find(button('Create worktree')))
-  await view.post('tasks.changed', ready({ root: '/demo/api' }))
+  await publish(view, ready({ root: '/demo/api' }))
   assert.equal(view.find(button('Create worktree')), null)
   assert.equal(details(view, 'TASK-12'), null)
   await clean(view)
@@ -147,7 +157,7 @@ test('drops a preview that arrives after the board changed', async () => {
   await view.press(row('TASK-12'))
   const pressed = view.press(button('Start'))
   await delay(20)
-  const posted = view.post('tasks.changed', ready({ root: '/demo/api' }))
+  const posted = publish(view, ready({ root: '/demo/api' }))
   await Promise.all([pressed, posted])
   await delay(150)
   await view.settled()
@@ -192,12 +202,34 @@ test('keeps filters closed, names the active ones and remembers them per board',
   await view.select({ type: 'Select', label: 'Priority' }, 'v:high')
   assert.equal(view.find(filters)!.props.description, 'Public beta, High')
   assert.deepEqual(rows(view), ['/TASK-12'])
-  await view.post('tasks.changed', ready({ root: '/demo/api' }))
+  await publish(view, ready({ root: '/demo/api' }))
   assert.equal(view.find(filters)!.props.description, 'None')
-  await view.post('tasks.changed', ready())
+  await publish(view, ready())
   assert.equal(view.find(filters)!.props.description, 'Public beta, High')
   await view.press(button('Clear all'))
   assert.equal(rows(view).length, 5)
+  await clean(view)
+})
+
+test('asks for the board on each signal, and keeps the newest answer', async () => {
+  let calls = 0
+  const titled = (title: string) => ready({ tasks: [task('TASK-1', title)] })
+  const view = await draw(ready(), {
+    // The second answer is slow and arrives after the third.
+    'tasks.get': async () => {
+      const call = ++calls
+      if (call === 2) await delay(150)
+      return titled(`Answer ${call}`)
+    }
+  })
+  const slow = view.post('tasks.changed', null)
+  await delay(20)
+  const fast = view.post('tasks.changed', null)
+  await Promise.all([slow, fast])
+  await delay(250)
+  await view.settled()
+  assert.equal(calls, 3)
+  assert.match(view.find(row('TASK-1'))!.text, /Answer 3/)
   await clean(view)
 })
 

@@ -81,7 +81,9 @@ test('publishes the board, posts it and counts the second-to-last status', async
     const board = await run.board()
     assert.equal(board.root, run.root)
     assert.deepEqual(board.tasks.map(task => [task.id, task.onOtherBranch]), [['TASK-1.1.1', false], ['TASK-2', false], ['TASK-3', true]])
-    assert.ok(run.worker.posts.some(post => (post.payload as Snapshot).state === 'ready'))
+    // A signal without the board: Orca drops a post over 256 KiB, so the panel asks for it.
+    assert.ok(run.worker.posts.length > 0)
+    assert.ok(run.worker.posts.every(post => post.event === 'tasks.changed' && post.payload === null))
     await until(() => run.host.callsOf('statusBar.update').some(call => (call as { text: string }).text === '1 In Review'))
     assert.deepEqual(run.worker.refusals, [])
   } finally { await run.stop() }

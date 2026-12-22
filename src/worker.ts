@@ -55,7 +55,7 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
     snapshot = state.state === 'ready'
       ? { ...state, options: { showDone: settings.showDone, agents: agents(settings.agents), dispatchBlocked: Boolean(settings.startCommand.trim()) } }
       : state
-    orca.panels.post('tasks.changed', snapshot)
+    orca.panels.post('tasks.changed', null)
     updateCounter()
   }
 

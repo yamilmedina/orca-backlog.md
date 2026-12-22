@@ -66,7 +66,8 @@ declare module 'orca' {
     'tasks.confirm': { input: { token: string }; output: { created: true } }
   }
   interface PluginPanelEvents {
-    'tasks.changed': Snapshot
+    /** A signal only: ask `tasks.get` for the data. */
+    'tasks.changed': null
   }
 }
 
