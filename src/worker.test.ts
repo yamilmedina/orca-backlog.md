@@ -119,6 +119,26 @@ test('start creates nothing until the previewed call is confirmed, once', async 
   } finally { await run.stop() }
 })
 
+test('warns about a worktree that already exists for the task, and still creates another', async () => {
+  const run = await start()
+  const warning = async (...rows: object[]) => {
+    run.host.respond('workspace.list', { workspaces: [row('one', run.root), ...rows], truncated: false })
+    return (await run.worker.request('tasks.prepare', action('TASK-2'))).existing
+  }
+  const mine = (id: string, path: string, over: object = {}) => row(id, path, { projectId: 'project-one', ...over })
+  try {
+    assert.equal(await warning(), undefined)
+    assert.equal(await warning(mine('a', '/trees/a', { name: 'task-20' }), mine('b', '/trees/task-2.1', { name: 'task-2.1' }), row('c', '/trees/task-2', { name: 'task-2' })), undefined)
+    assert.equal(await warning(mine('a', '/trees/a', { name: 'task-2' })), 'task-2')
+    assert.equal(await warning(mine('a', '/trees/task-2-3', { name: 'Renamed by hand' })), 'task-2-3')
+    assert.equal(await warning(mine('a', '/trees/a', { name: 'Task-2-2' })), 'Task-2-2')
+    const preview = await run.worker.request('tasks.prepare', action('TASK-2'))
+    assert.deepEqual(creations(run.host), [])
+    await run.worker.request('tasks.confirm', { token: preview.token })
+    assert.equal(creations(run.host).length, 1)
+  } finally { await run.stop() }
+})
+
 test('dispatch passes task text only as quoted data and no path of this checkout', async () => {
   const run = await start()
   try {

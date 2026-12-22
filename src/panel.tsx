@@ -6,7 +6,7 @@ import { currentFilters, FiltersPanel } from './filters-panel.tsx'
 import { matchesFilters, matchesSearch, statusSections } from './filters.ts'
 import { DISPATCH_UNAVAILABLE, OTHER_BRANCH, type ActionInput, type ActionPreview, type Board, type PanelOptions, type Problem, type Snapshot, type Task } from './protocol.ts'
 
-const snapshot = atom<Snapshot>({ state: 'loading' })
+export const snapshot = atom<Snapshot>({ state: 'loading' })
 const search = atom('search', '', { persist: 'plugin' })
 const chosenAgent = atom('agent', '', { persist: 'plugin' })
 // One task is open at a time.
@@ -21,7 +21,8 @@ export const feedback = atom<Feedback | null>(null)
 const openError = atom<{ key: string; message: string } | null>(null)
 // Checked by the handlers, not shown as `disabled`: disabling a focused control drops its focus.
 const busy = atom(false)
-let creating = false
+// The confirmed call that has not ended. Orca can take a while, so the card says so.
+export const running = atom<{ root: string | null; key: string; text: string } | null>(null)
 // An agent chosen during a prepare. The worker keeps whichever prepare ends last, so they take turns.
 let queued: string | null = null
 // Orca draws nothing past 5,000 nodes, and a closed card is 12.
@@ -116,7 +117,7 @@ async function prepare(input: ActionInput): Promise<void> {
 }
 
 function chooseAgent(input: ActionInput, agent: string): void {
-  if (creating) return
+  if (read(running)) return
   set(chosenAgent, agent)
   if (read(busy)) queued = agent
   else void prepare({ ...input, agent })
@@ -127,13 +128,13 @@ async function confirm(key: string, preview: ActionPreview): Promise<void> {
   const root = rootOf(read(snapshot))
   const worktree = preview.target.kind === 'worktree'
   set(busy, true)
-  creating = true
+  set(running, { root, key, text: worktree ? 'Creating the worktree…' : 'Running the command…' })
   try {
     await plugin.request('tasks.confirm', { token: preview.token })
     if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'done', title: worktree ? 'Worktree created' : 'Command started' })
   } catch (error) {
     if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'error', title: worktree ? 'Could not create the worktree' : 'Could not run the command', message: message(error) })
-  } finally { set(busy, false); creating = false }
+  } finally { set(busy, false); set(running, null) }
 }
 
 function Confirmation({ value, agents }: { value: Extract<Feedback, { kind: 'confirm' }>; agents: string[] }) {
@@ -143,6 +144,7 @@ function Confirmation({ value, agents }: { value: Extract<Feedback, { kind: 'con
     <Text weight="semibold">{input.action === 'dispatch' ? 'Dispatch an agent on this task?' : target.kind === 'worktree' ? 'Start in a new worktree?' : 'Run the Start command?'}</Text>
     <KeyValue items={[{ label: 'Project', value: preview.project },
       target.kind === 'worktree' ? { label: 'Worktree', value: target.name } : { label: 'Command', value: target.command, code: true }]} />
+    {preview.existing ? <Callout tone="warning">{`This project already has a worktree named ${preview.existing}. This creates another.`}</Callout> : null}
     {/* A confirmation is only valid for the call it showed, so another agent needs a new one. */}
     <Select label="Agent" value={input.agent} options={agents.map(agent => ({ value: agent, label: agent }))}
       onChange={agent => chooseAgent(input, agent)} />
@@ -196,9 +198,10 @@ function taskCard(task: Task, board: Board, options: PanelOptions) {
     set(opened, key)
     return prepare({ project: task.project, id: task.id, agent: agent!, action: 'start' })
   }
+  const work = read(running)
   const summary = [task.id, isHigh(task) ? 'high' : null, ...task.labels, task.onOtherBranch ? 'other branch' : null].filter(Boolean).join(' · ')
   return <Box key={`${key}:card`} border radius="md" padding="xs" gap="sm">
-    <Box direction="row" align="start" gap="sm">
+    <Box direction="row" align="start">
       <Box grow minWidth={0}>
         {/* ListItem is the one focusable control whose text wraps. Titles elsewhere are cut to a line. */}
         <List label={task.id}>
@@ -208,14 +211,17 @@ function taskCard(task: Task, board: Board, options: PanelOptions) {
           </ListItem>
         </List>
       </Box>
-      {/* The one Start, here open or closed: a button that moves or is replaced loses focus. */}
-      <Box shrink={false} paddingY="xs">
+      {/* The one Start, here open or closed: a button that moves or is replaced loses focus.
+          paddingX and the card's padding give it the inset the title has on the left. */}
+      <Box shrink={false} paddingX="sm" paddingY="xs">
         <Button key={`${key}:start`} variant={open ? 'solid' : 'outline'} tone="accent" size="sm" disabled={task.onOtherBranch || !agent} onPress={startHere}>Start</Button>
       </Box>
     </Box>
     {open ? <Box key={`${key}:open`} paddingX="sm" paddingY="xs">
       <TaskDetails task={task} board={board} options={options} />
     </Box> : null}
+    {/* Outside the details, so closing the card does not hide it. */}
+    {work?.key === key && work.root === board.root ? <Box paddingX="sm" paddingY="xs"><Text muted size="xs">{work.text}</Text></Box> : null}
   </Box>
 }
 

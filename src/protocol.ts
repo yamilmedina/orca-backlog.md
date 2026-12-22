@@ -54,6 +54,8 @@ export type ActionPreview = {
   token: string
   project: string
   target: { kind: 'worktree'; name: string } | { kind: 'command'; command: string }
+  /** A worktree this project already has for the task, if any. It warns and blocks nothing. */
+  existing?: string
   /** The exact Orca call that Confirm makes. */
   call: string
 }

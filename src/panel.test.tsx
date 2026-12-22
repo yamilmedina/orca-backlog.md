@@ -1,6 +1,7 @@
 import { assert, hostError, mockHost, mount, test, type MockRequests } from 'orca/testing'
 import { setTimeout as delay } from 'node:timers/promises'
 import * as panel from './panel.tsx'
+import scenarios, { openCards } from './panel.check.ts'
 import { board, preview, problems, ready, task } from './panel-data.ts'
 import type { Snapshot } from './protocol.ts'
 
@@ -417,6 +418,61 @@ test('keeps the confirmation and the agent as they are while it creates', async 
   assert.equal(view.persisted.plugin.agent ?? '', '')
   await view.press(start('TASK-15'))
   assert.deepEqual(inputs(view, 'tasks.prepare').map(input => (input as { agent: string }).agent), ['claude', 'claude'])
+  await clean(view)
+})
+
+// `plugin check` only reports what it could draw, so a card that stayed closed would pass it.
+const inOpenCard: Record<keyof typeof openCards, RegExp> = {
+  openTask: /Public beta/, otherBranch: /only on another branch/, confirmStart: /Start in a new worktree\?/,
+  confirmDispatch: /Dispatch an agent on this task\?/, existingWorktree: /already has a worktree named task-12/,
+  creating: /Creating the worktree…/, created: /Worktree created/, failed: /already exists/,
+  dispatchBlocked: /Dispatch needs an empty Start command/
+}
+
+test('every check scenario for an open task draws its open card', async () => {
+  assert.deepEqual(Object.keys(openCards).sort(), Object.keys(inOpenCard).sort())
+  for (const [name, content] of Object.entries(inOpenCard)) {
+    const scenario = scenarios[name as keyof typeof openCards]
+    assert.equal(scenario, openCards[name as keyof typeof openCards])
+    const view = await mount(panel, { host: mockHost({ requests: scenario.requests }) })
+    const open = view.findAll({ type: 'Box' }).filter(item => item.key?.endsWith(':open'))
+    assert.equal(open.length, 1, `${name} draws no open card`)
+    const card = view.find({ type: 'Box', testId: open[0]!.key!.replace(/:open$/, ':card') })!
+    assert.match(card.text, content, name)
+    await clean(view)
+  }
+})
+
+test('says in the card that it is creating or running, until that ends', async () => {
+  const command = { ...preview(), target: { kind: 'command' as const, command: 'make task' } }
+  for (const [shown, confirm, line] of [[preview(), 'Create worktree', 'Creating the worktree…'], [command, 'Run command', 'Running the command…']] as const) {
+    const view = await draw(ready(), { 'tasks.prepare': shown, 'tasks.confirm': async () => { await delay(150); return { created: true } } })
+    await view.press(start('TASK-12'))
+    const before = view.find(start('TASK-12'))!
+    const pending = view.press(button(confirm))
+    await delay(30)
+    assert.ok(card(view, 'TASK-12')!.text.includes(line))
+    assert.equal(view.find(button(confirm))!.disabled, false)
+    assert.equal(view.find(start('TASK-12'))!.path, before.path)
+    // Closing the card must not hide that something is still running.
+    const closing = view.press(row('TASK-12'))
+    await delay(30)
+    assert.equal(details(view, 'TASK-12'), null)
+    assert.ok(card(view, 'TASK-12')!.text.includes(line), 'gone from the closed card')
+    assert.ok(!card(view, 'TASK-15')!.text.includes(line))
+    await Promise.all([pending, closing])
+    await delay(200)
+    await view.settled()
+    assert.equal(view.find({ type: 'Text', text: line }), null)
+    await clean(view)
+  }
+})
+
+test('warns in the confirmation that the project already has a worktree for the task', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': { ...preview(), existing: 'task-12' } })
+  await view.press(start('TASK-12'))
+  assert.ok(view.find({ type: 'Callout', text: /This project already has a worktree named task-12\. This creates another\./ }))
+  assert.equal(view.find(button('Create worktree'))!.disabled, false)
   await clean(view)
 })
 

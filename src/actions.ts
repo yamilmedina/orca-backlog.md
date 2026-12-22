@@ -1,4 +1,5 @@
 // What the panel may ask for, checked against the worker's own board.
+import { basename } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { HostMethods } from 'orca/host'
 import { isTaskId, locateBoard, taskFile } from './board.ts'
@@ -31,6 +32,12 @@ function command(template: string, id: string, agent: string): string {
     if (key === 'agent') return agent
     throw new Error(`Unsupported Start command placeholder: {${key}}.`)
   })
+}
+
+// Orca adds -2, -3 and so on to a taken name. `task-1` is neither `task-10` nor `task-1.1`.
+function existingWorktree(rows: { name: string; path: string }[], name: string): string | undefined {
+  const taken = new RegExp(`^${name.replaceAll('.', '\\.')}(-\\d+)?$`, 'i')
+  return rows.flatMap(row => [row.name, basename(row.path)]).find(candidate => taken.test(candidate))
 }
 
 async function dispatchPrompt(template: string, root: string, task: Task): Promise<string> {
@@ -75,6 +82,7 @@ export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionIn
 
   let operation: Operation
   let target: ActionPreview['target']
+  let existing: string | undefined
   if (custom) {
     requireMethod('terminal.create')
     const main = listing.workspaces.filter(item => item.projectId === projectId && item.hostId === hostId && item.path === project.path)
@@ -88,6 +96,7 @@ export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionIn
     const prompt = input.action === 'dispatch' ? { prompt: await dispatchPrompt(settings.dispatchPrompt, board!.root, task) } : {}
     operation = { method: 'workspace.create', params: { projectId, ...(hostId ? { hostId } : {}), name, agent: input.agent, ...prompt } }
     target = { kind: 'worktree', name }
+    existing = existingWorktree(listing.workspaces.filter(item => item.projectId === projectId && item.hostId === hostId), name)
   }
-  return { operation, preview: { project: project.name, target, call: `${operation.method}\n${JSON.stringify(operation.params, null, 2)}` } }
+  return { operation, preview: { project: project.name, target, ...(existing ? { existing } : {}), call: `${operation.method}\n${JSON.stringify(operation.params, null, 2)}` } }
 }

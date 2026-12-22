@@ -4,7 +4,7 @@ An Orca plugin that shows the [Backlog.md](https://github.com/MrLesk/Backlog.md)
 
 - One card per task, grouped by the statuses in your config: the title, then the id, high priority and labels. Press the title to see the milestone, priority, checks and actions. **Start** on a closed card opens it and asks for confirmation at once.
 - Search by id, title or label, and filter by milestone, priority, type, label, assignee or readiness.
-- **Start** creates a worktree for the task. **Dispatch** also gives the agent a prompt. Both ask you to confirm the exact call first.
+- **Start** creates a worktree for the task. **Dispatch** also gives the agent a prompt. Both ask you to confirm the exact call first, and say so when the project already has a worktree for the task.
 - **Open** opens the task's Markdown file.
 - A status-bar counter shows how many tasks sit in one status.
 
