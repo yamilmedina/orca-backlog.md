@@ -115,3 +115,34 @@ test('a folder that gets its config later counts as a layout change', async () =
     await until(() => layouts > 0)
   } finally { close() }
 })
+
+// Every form below is one the 2.0.5 CLI reads.
+test('keeps commas and brackets inside quoted list items', () => {
+  for (const key of ['statuses', 'priorities', 'types']) {
+    assert.deepEqual(configList(`${key}: ["To Do", "Blocked, external", "QA [ext]", 'It''s, done', "Done"]`, key), ['To Do', 'Blocked, external', 'QA [ext]', "It's, done", 'Done'])
+  }
+})
+
+test('reads a flow list that continues over several lines, also one that starts below its key', () => {
+  for (const text of [
+    'statuses: ["To Do", "In Progress",\n  "Done"]\nlabels: []',
+    'statuses: [\n  "To Do", # first [x]\n  In Progress,\n  "Done",\n]',
+    'statuses:\n  [To Do,\n   In Progress, Done]',
+    'statuses: ["To Do", "In Progress", "Done"] # [y]'
+  ]) assert.deepEqual(configList(text, 'statuses'), ['To Do', 'In Progress', 'Done'], text)
+  assert.throws(() => configList('statuses: ["To Do",\nlabels: x', 'statuses'), /statuses/)
+})
+
+test('reads a block list whose dashes sit at the indent of its key', () => {
+  assert.deepEqual(configList('statuses:\n- To Do\n# note\n\n- "Done"\nlabels:\n- x', 'statuses'), ['To Do', 'Done'])
+})
+
+test('matches file names the CLI accepts, without taking another id for this one', async () => {
+  const names = ['task-1-A.md', 'task-2_A.md', 'task-3 A.md', 'task-4A.md', 'task-5.A.md', 'task-6.md', 'task-10 - x.md', 'task-7.1-x.md']
+  const root = await repo(Object.fromEntries(names.map(name => [`backlog/tasks/${name}`, ''])))
+  assert.deepEqual([...await taskFileIds(root, 'backlog')].sort(), ['task-1', 'task-10', 'task-2', 'task-3', 'task-4', 'task-5', 'task-6', 'task-7.1'])
+  for (const [id, name] of [['TASK-1', 'task-1-A.md'], ['TASK-2', 'task-2_A.md'], ['TASK-3', 'task-3 A.md'], ['TASK-4', 'task-4A.md'], ['TASK-5', 'task-5.A.md'], ['TASK-10', 'task-10 - x.md'], ['TASK-7.1', 'task-7.1-x.md']]) {
+    assert.equal(await taskFile(root, 'backlog', id), join('backlog', 'tasks', name))
+  }
+  await assert.rejects(taskFile(root, 'backlog', 'TASK-7'), /missing or ambiguous/)
+})

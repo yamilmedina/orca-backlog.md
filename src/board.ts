@@ -46,22 +46,54 @@ function yamlScalar(text: string): string {
   return value.startsWith('"') ? JSON.parse(quoted[0]) : quoted[0].slice(1, -1).replace(/''/g, "'")
 }
 
+// The items of `[...]`, which may run over several lines and hold comments. Undefined if it never closes.
+function flowItems(text: string): string[] | undefined {
+  const items: string[] = []
+  let item = ''
+  let quote = ''
+  for (let i = text.indexOf('[') + 1; i < text.length; i++) {
+    const c = text[i]
+    if (quote) {
+      item += c
+      // `\"` in double quotes and `''` in single quotes do not end the string.
+      if ((quote === '"' && c === '\\') || (quote === "'" && c === "'" && text[i + 1] === "'")) item += text[++i]
+      else if (c === quote) quote = ''
+    } else if (c === '#' && /\s/.test(text[i - 1])) {
+      while (i < text.length && text[i] !== '\n') i++
+      item += ' '
+    } else if (c === ',' || c === ']') {
+      items.push(item.trim())
+      item = ''
+      // A trailing comma leaves an empty last item.
+      if (c === ']') return items.at(-1) ? items : items.slice(0, -1)
+    } else {
+      if ((c === '"' || c === "'") && !item.trim()) quote = c
+      item += c === '\n' || c === '\r' ? ' ' : c
+    }
+  }
+}
+
 // Returns undefined when the key is absent and throws when its list is malformed.
 export function configList(config: string, key: string): string[] | undefined {
   const lines = config.split(/\r?\n/)
   const index = lines.findIndex(line => new RegExp(`^${key}\\s*:`).test(line))
   if (index < 0) return undefined
-  const tail = lines[index].replace(new RegExp(`^${key}\\s*:\\s*`), '')
+  const below = lines.slice(index + 1)
+  // The value starts on the key's line or below it.
+  const value = [lines[index].slice(lines[index].indexOf(':') + 1), ...below]
+  const meaningful = (line: string) => line.trim() !== '' && !line.trim().startsWith('#')
   let result: string[]
-  if (tail.startsWith('[')) {
-    const items = tail.match(/"(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,\[\]]+/g) || []
-    result = items.filter(item => item.trim() && !item.trim().startsWith('#')).map(yamlScalar)
+  if (value.find(meaningful)?.trim().startsWith('[')) {
+    const items = flowItems(value.join('\n'))
+    if (!items) throw new Error(`Invalid Backlog ${key}.`)
+    result = items.map(item => item && yamlScalar(item))
   } else {
     result = []
-    for (const line of lines.slice(index + 1)) {
-      if (/^\S/.test(line) && !line.startsWith('#')) break
-      const match = line.match(/^\s+-\s+(.*)$/)
-      if (match) result.push(yamlScalar(match[1]))
+    for (const line of below.filter(meaningful)) {
+      // Dashes may sit at the key's own indent.
+      const match = line.match(/^\s*-(?:\s+(.*))?$/)
+      if (!match) break
+      result.push(yamlScalar(match[1] ?? ''))
     }
   }
   if (result.some(item => !item)) throw new Error(`Invalid Backlog ${key}.`)
@@ -121,10 +153,13 @@ export async function readProject(root: string, folder: string): Promise<Project
   }
 }
 
+// The lower-case id a file name stands for. The CLI accepts any suffix after it, such as `task-1-A.md`.
+const fileId = (name: string) => name.toLowerCase().match(/^([a-z]+-\d+(?:\.\d+)*).*\.md$/)?.[1]
+
 /** Lower-case ids that have a task file in this checkout. */
 export async function taskFileIds(root: string, folder: string): Promise<Set<string>> {
   const names = await readdir(join(root, folder, 'tasks')).catch(() => [])
-  return new Set(names.map(name => name.toLowerCase()).filter(name => name.endsWith('.md')).map(name => name.slice(0, -3).split(' - ')[0]))
+  return new Set(names.map(fileId).filter(id => id !== undefined))
 }
 
 /** The task's file relative to `root`. Resolved on press: filenames are data and symlinks may leave the repository. */
@@ -134,10 +169,7 @@ export async function taskFile(root: string, folder: string, id: string): Promis
   const directory = await realpath(join(canonical, folder, 'tasks'))
   if (!inside(canonical, directory)) throw new Error('The task folder is not inside the repository.')
   const wanted = id.toLowerCase()
-  const matches = (await readdir(directory)).filter(name => {
-    const lower = name.toLowerCase()
-    return lower.endsWith('.md') && (lower === `${wanted}.md` || lower.startsWith(`${wanted} - `))
-  })
+  const matches = (await readdir(directory)).filter(name => fileId(name) === wanted)
   if (matches.length !== 1) throw new Error('Task Markdown file is missing or ambiguous.')
   const path = await realpath(join(directory, matches[0]))
   if (!inside(canonical, path) || !path.toLowerCase().endsWith('.md') || !(await stat(path)).isFile()) {

@@ -63,3 +63,11 @@ test('searches id, title and labels, ignoring case and outer spaces', () => {
   for (const query of [' task-12 ', 'RATE', 'Secur', '']) assert.ok(matchesSearch(item, query), query)
   assert.ok(!matchesSearch(item, 'absent'))
 })
+
+test('takes a status that differs only in case as the configured one, also for the counter and hidden Done', () => {
+  const sample = board([task('TASK-1', { status: 'to do' }), task('TASK-2'), task('TASK-3', { status: 'DONE' }), task('TASK-4', { status: 'in review' })])
+  assert.deepEqual(ids(statusSections(sample, false)), [['To Do', ['TASK-1', 'TASK-2']], ['In Review', ['TASK-4']]])
+  assert.deepEqual(ids(statusSections(sample, true)).at(-1), ['Done', ['TASK-3']])
+  assert.equal(counterText(sample, ''), '1 In Review')
+  assert.equal(counterText(sample, 'TO DO'), '2 TO DO')
+})

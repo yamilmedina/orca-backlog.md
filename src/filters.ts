@@ -3,6 +3,8 @@ import type { Board, Project, Task } from './protocol.ts'
 
 const projectOf = (board: Board, task: Task): Project | undefined => board.projects.find(project => project.key === task.project)
 const finalStatus = (project: Project) => project.statuses.at(-1)
+// The CLI keeps a task's own spelling, which may differ from the configured one in case.
+const sameStatus = (a: string, b: string | undefined) => a.toLowerCase() === b?.toLowerCase()
 const counterStatus = (project: Project, setting: string) => setting || project.statuses.at(-2) || project.statuses[0]
 
 export type Section = { status: string; tasks: Task[] }
@@ -11,17 +13,20 @@ export type Section = { status: string; tasks: Task[] }
 export function statusSections(board: Board, showDone: boolean): Section[] {
   const shown = board.tasks.filter(task => {
     const project = projectOf(board, task)
-    return !task.archived && (showDone || !project || task.status !== finalStatus(project))
+    return !task.archived && (showDone || !project || !sameStatus(task.status, finalStatus(project)))
   })
   // Configured statuses first. A status no config names still shows, after them.
-  const statuses = new Set([...board.projects.flatMap(project => project.statuses), ...shown.map(task => task.status)])
-  return [...statuses].map(status => ({ status, tasks: shown.filter(task => task.status === status) })).filter(section => section.tasks.length)
+  const statuses = new Map<string, string>()
+  for (const status of [...board.projects.flatMap(project => project.statuses), ...shown.map(task => task.status)]) {
+    if (!statuses.has(status.toLowerCase())) statuses.set(status.toLowerCase(), status)
+  }
+  return [...statuses.values()].map(status => ({ status, tasks: shown.filter(task => sameStatus(task.status, status)) })).filter(section => section.tasks.length)
 }
 
 export function counterText(board: Board, setting: string): string {
   const total = board.tasks.filter(task => {
     const project = projectOf(board, task)
-    return project && !task.archived && task.status === counterStatus(project, setting)
+    return project && !task.archived && sameStatus(task.status, counterStatus(project, setting))
   }).length
   const names = new Set(board.projects.map(project => counterStatus(project, setting)))
   return `${total} ${names.size === 1 ? [...names][0] : 'tasks'}`
