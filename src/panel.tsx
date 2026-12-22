@@ -28,6 +28,8 @@ const titles: Record<Problem, string> = {
 }
 
 const keyOf = (task: { project: string | null; id: string }) => `${task.project ?? ''}/${task.id}`
+const isHigh = (task: Task) => task.priority?.toLowerCase() === 'high'
+const agentFor = (options: PanelOptions) => options.agents.includes(read(chosenAgent)) ? read(chosenAgent) : options.agents[0]
 const rootOf = (value: Snapshot) => value.state === 'ready' ? value.board.root : null
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
@@ -138,20 +140,21 @@ function Confirmation({ value, agents }: { value: Extract<Feedback, { kind: 'con
 function TaskDetails({ task, board, options }: { task: Task; board: Board; options: PanelOptions }) {
   const key = keyOf(task)
   const project = board.projects.find(item => item.key === task.project)
-  const agent = options.agents.includes(read(chosenAgent)) ? read(chosenAgent) : options.agents[0]
+  const agent = agentFor(options)
   const blocked = task.onOtherBranch || read(busy)
   const result = read(feedback)?.key === key ? read(feedback) : null
   const failedOpen = read(openError)?.key === key ? read(openError) : null
+  // What the card's muted line leaves out.
   const facts = [
-    task.id, task.priority, ...task.labels, project?.milestones.find(item => item.id === task.milestone)?.title ?? task.milestone,
+    project?.milestones.find(item => item.id === task.milestone)?.title ?? task.milestone, isHigh(task) ? null : task.priority,
     task.criteria.total ? `${task.criteria.done}/${task.criteria.total} checks` : null
   ].filter(Boolean).join(' · ')
   const start = (action: ActionInput['action']) => prepare({ project: task.project, id: task.id, agent: agent!, action })
   return <Stack gap="sm">
-    <Text muted size="xs">{facts}</Text>
+    {facts ? <Text muted size="xs">{facts}</Text> : null}
     {task.onOtherBranch ? <Callout tone="warning">{OTHER_BRANCH}</Callout> : null}
     <Row gap="sm" wrap>
-      <Button variant="solid" tone="accent" size="sm" disabled={blocked || !agent} onPress={() => start('start')}>Start</Button>
+      <Button key={`${key}:start`} variant="solid" tone="accent" size="sm" disabled={blocked || !agent} onPress={() => start('start')}>Start</Button>
       <Button variant="ghost" size="sm" disabled={blocked || !agent || options.dispatchBlocked} onPress={() => start('dispatch')}>Dispatch</Button>
       <Button variant="ghost" size="sm" disabled={task.onOtherBranch} onPress={() => openTask(task)}>Open</Button>
     </Row>
@@ -164,21 +167,39 @@ function TaskDetails({ task, board, options }: { task: Task; board: Board; optio
   </Stack>
 }
 
-// A pressable row cannot hold controls, so an open task is a second row under its own.
-function taskRows(task: Task, board: Board, options: PanelOptions) {
+// A pressable row cannot hold controls, so Start stands beside it, not in it.
+function taskCard(task: Task, board: Board, options: PanelOptions) {
   const key = keyOf(task)
   const open = read(opened) === key
+  const agent = agentFor(options)
   const toggle = () => {
     set(opened, open ? null : key)
     if (open) { set(feedback, null); set(openError, null) }
   }
-  const row = <ListItem key={key} current={open} onPress={toggle}>
-    <Row justify="between" gap="sm">
-      <Text truncate>{task.title}</Text>
-      {open ? null : <Box shrink={false}><Text muted size="xs">{`${task.priority?.toLowerCase() === 'high' ? 'high · ' : ''}${task.id}`}</Text></Box>}
-    </Row>
-  </ListItem>
-  return open ? [row, <ListItem key={`${key}:open`}><TaskDetails task={task} board={board} options={options} /></ListItem>] : [row]
+  const startHere = () => {
+    set(opened, key)
+    return prepare({ project: task.project, id: task.id, agent: agent!, action: 'start' })
+  }
+  const summary = [task.id, isHigh(task) ? 'high' : null, ...task.labels, task.onOtherBranch ? 'other branch' : null].filter(Boolean).join(' · ')
+  return <Box key={`${key}:card`} border radius="md" padding="xs" gap="sm">
+    <Box direction="row" align="start" gap="sm">
+      <Box grow minWidth={0}>
+        {/* ListItem is the one focusable control whose text wraps. Titles elsewhere are cut to a line. */}
+        <List label={task.id}>
+          <ListItem key={key} icon={open ? 'collapse' : 'next'} current={open} onPress={toggle}>
+            <Text weight="medium">{task.title}</Text>
+            <Text muted size="xs">{summary}</Text>
+          </ListItem>
+        </List>
+      </Box>
+      {open ? null : <Box shrink={false} paddingY="xs">
+        <Button key={`${key}:start`} variant="outline" size="sm" disabled={task.onOtherBranch || read(busy) || !agent} onPress={startHere}>Start</Button>
+      </Box>}
+    </Box>
+    {open ? <Box key={`${key}:open`} paddingX="sm" paddingY="xs">
+      <TaskDetails task={task} board={board} options={options} />
+    </Box> : null}
+  </Box>
 }
 
 export default function Panel() {
@@ -202,7 +223,7 @@ export default function Panel() {
       ? <EmptyState title="No matching tasks" description="Change the search or clear the filters." />
       : <EmptyState title="No tasks to show" description={options.showDone ? 'This board has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} />}
     {shown.map(section => <Collapsible key={section.status} title={section.status} description={String(section.tasks.length)} defaultOpen>
-      <List label={`${section.status} tasks`}>{section.tasks.flatMap(task => taskRows(task, board, options))}</List>
+      <Stack gap="sm">{section.tasks.map(task => taskCard(task, board, options))}</Stack>
     </Collapsible>)}
   </Stack>
 }

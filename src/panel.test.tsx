@@ -34,33 +34,58 @@ async function clean(view: View) {
 
 const rows = (view: View) => view.findAll({ type: 'ListItem' }).map(item => item.key)
 const row = (id: string) => ({ type: 'ListItem', testId: `/${id}` })
-const details = (view: View, id: string) => view.find({ type: 'ListItem', testId: `/${id}:open` })
+const card = (view: View, id: string) => view.find({ type: 'Box', testId: `/${id}:card` })
+const details = (view: View, id: string) => view.find({ type: 'Box', testId: `/${id}:open` })
+const start = (id: string) => ({ type: 'Button', testId: `/${id}:start` })
 const button = (text: string) => ({ type: 'Button', text })
 const inputs = (view: View, name: string) => view.host.callsOf('plugin.request').filter(call => (call as { name: string }).name === name).map(call => (call as { input: unknown }).input)
 
-test('draws one line per task under the statuses that have tasks, without the final one', async () => {
-  const view = await draw()
-  assert.deepEqual(view.findAll({ type: 'Collapsible' }).filter(item => item.label !== 'Filters').map(item => [item.label, item.props.description]), [['To Do', '3'], ['In Progress', '2']])
-  assert.deepEqual(rows(view), ['/TASK-12', '/TASK-15', '/TASK-16', '/TASK-18', '/TASK-21'])
-  assert.equal(view.find(row('TASK-12'))!.text, 'Add login rate limit high · TASK-12')
-  assert.equal(view.find(row('TASK-15'))!.text, 'Export reports as CSV TASK-15')
-  assert.equal(view.find({ type: 'Button' }), null)
+test('draws one bordered card per task, with its title, a muted line and Start', async () => {
+  const long = 'Show a warning before an import replaces every saved filter and report layout'
+  const view = await draw(ready({ tasks: [...board.tasks, task('TASK-31', long, { priority: 'High', labels: ['usability', 'reports'] })] }))
+  assert.deepEqual(view.findAll({ type: 'Collapsible' }).filter(item => item.label !== 'Filters').map(item => [item.label, item.props.description]), [['To Do', '4'], ['In Progress', '2']])
+  assert.deepEqual(rows(view), ['/TASK-12', '/TASK-15', '/TASK-16', '/TASK-31', '/TASK-18', '/TASK-21'])
+  assert.equal(card(view, 'TASK-12')!.props.border, true)
+  assert.equal(view.find(row('TASK-12'))!.text, 'Add login rate limit TASK-12 · high · security')
+  assert.equal(view.find(row('TASK-31'))!.text, `${long} TASK-31 · high · usability · reports`)
+  assert.equal(view.find({ type: 'Text', text: long })!.props.truncate, undefined)
+  // Medium and low priority are left for the open card.
+  assert.equal(view.find(row('TASK-21'))!.text, 'Cache weather forecasts TASK-21 · performance · other branch')
+  for (const item of view.findAll({ type: 'ListItem' })) {
+    const action = view.find(start(item.key!.slice(1)))!
+    assert.deepEqual([action.text, action.props.variant, action.disabled], ['Start', 'outline', item.key === '/TASK-21'])
+    // A pressable row cannot hold controls.
+    assert.ok(!action.path.startsWith(item.path))
+  }
   await publish(view, ready({}, { showDone: true }))
   assert.ok(view.find(row('TASK-30')))
   await clean(view)
 })
 
-test('opens one task at a time and closes it on a second press', async () => {
+test('opens one card at a time and closes it on a second press', async () => {
   const view = await draw()
   await view.press(row('TASK-12'))
-  assert.match(details(view, 'TASK-12')!.text, /TASK-12 · high · security · Public beta · 0\/3 checks/)
-  assert.deepEqual(view.findAll({ type: 'Button' }).map(item => item.text), ['Start', 'Dispatch', 'Open'])
-  assert.deepEqual(rows(view).slice(0, 3), ['/TASK-12', '/TASK-12:open', '/TASK-15'])
-  await view.press(row('TASK-15'))
+  assert.equal(view.find(row('TASK-12'))!.props.current, true)
+  assert.match(details(view, 'TASK-12')!.text, /^Public beta · 0\/3 checks Start Dispatch Open$/)
+  assert.equal(view.findAll(start('TASK-12')).length, 1)
+  assert.equal(view.find(start('TASK-12'))!.props.variant, 'solid')
+  await view.press(row('TASK-16'))
   assert.equal(details(view, 'TASK-12'), null)
-  assert.ok(!details(view, 'TASK-15')!.text.includes('checks'))
-  await view.press(row('TASK-15'))
-  assert.equal(details(view, 'TASK-15'), null)
+  assert.equal(view.find(start('TASK-12'))!.props.variant, 'outline')
+  assert.match(details(view, 'TASK-16')!.text, /^Public beta · low /)
+  await view.press(row('TASK-16'))
+  assert.equal(details(view, 'TASK-16'), null)
+  assert.equal(view.find(row('TASK-16'))!.props.current, false)
+  await clean(view)
+})
+
+test('opens the card and asks for confirmation from the closed Start, creating nothing', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': preview() })
+  await view.press(start('TASK-15'))
+  assert.match(details(view, 'TASK-15')!.text, /Start in a new worktree\?/)
+  assert.equal(view.findAll(start('TASK-15')).length, 1)
+  assert.deepEqual(inputs(view, 'tasks.prepare'), [{ project: null, id: 'TASK-15', agent: 'claude', action: 'start' }])
+  assert.deepEqual(inputs(view, 'tasks.confirm'), [])
   await clean(view)
 })
 
@@ -68,7 +93,7 @@ test('explains why a task from another branch cannot be opened, started or dispa
   const view = await draw()
   await view.press(row('TASK-21'))
   assert.ok(view.find({ type: 'Callout', text: /only on another branch.*open, start or dispatch/ }))
-  for (const name of ['Start', 'Dispatch', 'Open']) assert.equal(view.find(button(name))!.disabled, true)
+  for (const query of [start('TASK-21'), button('Dispatch'), button('Open')]) assert.equal(view.find(query)!.disabled, true)
   await clean(view)
 })
 
@@ -83,7 +108,7 @@ test('opens the file of the open task', async () => {
 test('confirms in the open task, prepares again for another agent, then creates', async () => {
   const view = await draw(ready(), { 'tasks.prepare': preview(), 'tasks.confirm': { created: true } })
   await view.press(row('TASK-12'))
-  await view.press(button('Start'))
+  await view.press(start('TASK-12'))
   const open = details(view, 'TASK-12')!
   assert.match(open.text, /Start in a new worktree\?/)
   assert.deepEqual(view.find({ type: 'KeyValue' })!.props.items, [{ label: 'Project', value: 'web-app' }, { label: 'Worktree', value: 'task-12' }])
@@ -107,7 +132,7 @@ test('keeps the confirmation on screen while it prepares or creates, so focus st
     'tasks.confirm': async () => { await delay(100); return { created: true } }
   })
   await view.press(row('TASK-12'))
-  await view.press(button('Start'))
+  await view.press(start('TASK-12'))
   for (const act of [() => view.select({ type: 'Select', label: 'Agent' }, 'codex'), () => view.press(button('Create worktree'))]) {
     const pending = act()
     await delay(30)
@@ -138,7 +163,7 @@ test('shows errors as callouts in the task they belong to', async () => {
     'tasks.open': () => { throw hostError('action_failed', 'Task file is missing.') }
   })
   await view.press(row('TASK-12'))
-  await view.press(button('Start'))
+  await view.press(start('TASK-12'))
   await view.press(button('Open'))
   assert.match(details(view, 'TASK-12')!.text, /main workspace is missing/)
   assert.match(details(view, 'TASK-12')!.text, /Task file is missing/)
@@ -149,7 +174,7 @@ test('shows errors as callouts in the task they belong to', async () => {
 test('keeps a confirmation through board updates and drops it with another board', async () => {
   const view = await draw(ready(), { 'tasks.prepare': preview() })
   await view.press(row('TASK-12'))
-  await view.press(button('Start'))
+  await view.press(start('TASK-12'))
   await publish(view, ready({ tasks: [...board.tasks, task('TASK-31', 'New one')] }))
   assert.ok(view.find(button('Create worktree')))
   await publish(view, ready({ root: '/demo/api' }))
@@ -161,7 +186,7 @@ test('keeps a confirmation through board updates and drops it with another board
 test('drops a preview that arrives after the board changed', async () => {
   const view = await draw(ready(), { 'tasks.prepare': async () => { await delay(100); return preview() } })
   await view.press(row('TASK-12'))
-  const pressed = view.press(button('Start'))
+  const pressed = view.press(start('TASK-12'))
   await delay(20)
   const posted = publish(view, ready({ root: '/demo/api' }))
   await Promise.all([pressed, posted])
@@ -176,12 +201,13 @@ test('disables dispatch under a start command, and start without an agent', asyn
   const blocked = await draw(ready({}, { dispatchBlocked: true }))
   await blocked.press(row('TASK-12'))
   assert.equal(blocked.find(button('Dispatch'))!.disabled, true)
-  assert.equal(blocked.find(button('Start'))!.disabled, false)
+  assert.equal(blocked.find(start('TASK-12'))!.disabled, false)
   assert.match(details(blocked, 'TASK-12')!.text, /Dispatch needs an empty Start command/)
   await clean(blocked)
   const none = await draw(ready({}, { agents: [] }))
+  assert.equal(none.find(start('TASK-12'))!.disabled, true)
   await none.press(row('TASK-12'))
-  assert.equal(none.find(button('Start'))!.disabled, true)
+  assert.equal(none.find(start('TASK-12'))!.disabled, true)
   assert.match(details(none, 'TASK-12')!.text, /No accepted agents/)
   await clean(none)
 })
@@ -235,7 +261,7 @@ test('retries a failed read once, keeping the board, the open task and the confi
     'tasks.prepare': preview()
   })
   await view.press(row('TASK-12'))
-  await view.press(button('Start'))
+  await view.press(start('TASK-12'))
   fail = 1
   await publish(view, ready({ tasks: [...board.tasks, task('TASK-31', 'New one')] }))
   await rest(view)
