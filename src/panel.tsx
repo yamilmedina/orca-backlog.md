@@ -67,7 +67,9 @@ async function prepare(input: ActionInput): Promise<void> {
   const root = rootOf(read(snapshot))
   set(busy, true)
   set(openError, null)
-  set(feedback, null)
+  // A confirmation being replaced stays on screen, disabled, so keyboard focus is not lost.
+  const shown = read(feedback)
+  if (!(shown?.kind === 'confirm' && shown.key === key)) set(feedback, null)
   try {
     const preview = await plugin.request('tasks.prepare', input)
     if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'confirm', input, preview })
@@ -80,7 +82,6 @@ async function confirm(key: string, preview: ActionPreview): Promise<void> {
   if (read(busy)) return
   const root = rootOf(read(snapshot))
   const worktree = preview.target.kind === 'worktree'
-  set(feedback, null)
   set(busy, true)
   try {
     await plugin.request('tasks.confirm', { token: preview.token })
@@ -103,7 +104,7 @@ function Confirmation({ value, agents }: { value: Extract<Feedback, { kind: 'con
     <Collapsible title="Details"><Code block>{preview.call}</Code></Collapsible>
     <Row gap="sm" wrap>
       <Button variant="solid" tone="accent" size="sm" disabled={read(busy)} onPress={() => confirm(value.key, preview)}>{target.kind === 'worktree' ? 'Create worktree' : 'Run command'}</Button>
-      <Button variant="ghost" size="sm" onPress={() => set(feedback, null)}>Cancel</Button>
+      <Button variant="ghost" size="sm" disabled={read(busy)} onPress={() => set(feedback, null)}>Cancel</Button>
     </Row>
   </Stack>
 }

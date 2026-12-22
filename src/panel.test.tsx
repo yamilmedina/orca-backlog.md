@@ -84,6 +84,27 @@ test('confirms in the open task, prepares again for another agent, then creates'
   await clean(view)
 })
 
+test('keeps the confirmation on screen while it prepares or creates, so focus stays put', async () => {
+  let calls = 0
+  const view = await draw(ready(), {
+    'tasks.prepare': async () => { if (calls++) await delay(100); return preview() },
+    'tasks.confirm': async () => { await delay(100); return { created: true } }
+  })
+  await view.press(row('TASK-12'))
+  await view.press(button('Start'))
+  for (const act of [() => view.select({ type: 'Select', label: 'Agent' }, 'codex'), () => view.press(button('Create worktree'))]) {
+    const pending = act()
+    await delay(30)
+    assert.equal(view.find(button('Create worktree'))!.disabled, true)
+    assert.equal(view.find(button('Cancel'))!.disabled, true)
+    await pending
+    await delay(150)
+    await view.settled()
+  }
+  assert.ok(view.find({ type: 'Callout', label: 'Worktree created' }))
+  await clean(view)
+})
+
 test('cancel creates nothing, and dispatch asks its own question', async () => {
   const view = await draw(ready(), { 'tasks.prepare': preview(true) })
   await view.press(row('TASK-12'))
