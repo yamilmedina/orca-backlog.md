@@ -26,10 +26,10 @@ async function repo(files: Record<string, string>): Promise<string> {
   return root
 }
 
-async function open(root: string, found = true) {
+async function open(root: string, found = true, settledMs?: number) {
   const states: SourceState[] = []
   let stale = 0
-  const source = await openSource(root, { backlogPath: cli, io: io(found), onState: state => states.push(state), onStale: () => stale++ })
+  const source = await openSource(root, { backlogPath: cli, io: io(found), settledMs, onState: state => states.push(state), onStale: () => stale++ })
   cleanups.push(() => source.close())
   return { source, states, latest: () => states.at(-1), stale: () => stale }
 }
@@ -134,12 +134,13 @@ const kill = async (root: string) => process.kill(Number(await readFile(join(roo
 const simple = (title: string) => JSON.stringify({ schemaVersion: 2, kind: 'task-list', tasks: [{ id: 'TASK-1', title, status: 'To Do', labels: [] }] })
 const titled = (state: SourceState | undefined, title: string) => state?.state === 'ready' && state.board.tasks[0].title === title
 
-test('reopens a watch that exits while the board is there, however often, as long as lists arrive', async () => {
+test('reopens a watch that exits while the board is there, however often, if each one stayed up', async () => {
   const root = await repo({ 'backlog/config.yml': config, 'list.json': simple('0') })
-  const { latest, states, stale } = await open(root)
+  const { latest, states, stale } = await open(root, true, 100)
   await until(() => titled(latest(), '0'))
   for (let round = 1; round <= 5; round++) {
     const before = await starts(root)
+    await delay(150)
     await kill(root)
     await writeFile(join(root, 'list.json'), simple(String(round)))
     await until(() => titled(latest(), String(round)))
@@ -147,6 +148,14 @@ test('reopens a watch that exits while the board is there, however often, as lon
   }
   assert.ok(states.every(state => state.state === 'ready'))
   assert.equal(stale(), 0)
+})
+
+test('gives up on a CLI that prints one list and exits', async () => {
+  const root = await repo({ 'backlog/config.yml': config, 'list.json': simple('0'), once: '' })
+  const { latest } = await open(root)
+  await until(() => latest()?.state === 'cli-error')
+  await delay(1000)
+  assert.equal(await starts(root), 4)
 })
 
 test('gives up after three reopenings in a row, and tries again when the config changes back', async () => {

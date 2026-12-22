@@ -2,7 +2,7 @@
 // Stand-in for `backlog task list --json --watch`. It prints the list in `list.json` of its working
 // folder, again after every change, pretty-printed with no newline between objects. A `fail` file
 // makes it exit with that text on stderr. `starts` counts the runs, and a `stubborn` file makes it
-// ignore SIGTERM.
+// ignore SIGTERM. A `once` file makes it exit after it has printed one list.
 const fs = require('node:fs')
 if (process.argv.slice(2).join(' ') !== 'task list --json --watch') process.exit(9)
 fs.writeFileSync('watch.pid', String(process.pid))
@@ -20,5 +20,6 @@ setInterval(() => {
   }
   let next
   try { next = JSON.stringify(JSON.parse(fs.readFileSync('list.json', 'utf8')), null, 2) } catch { return }
-  if (next !== last) process.stdout.write(last = next)
+  if (next === last) return
+  process.stdout.write(last = next, () => { if (fs.existsSync('once')) process.exit(1) })
 }, 10)

@@ -13,6 +13,8 @@ export type SourceState =
 // A watch that was killed, or met a half-written config, usually works on the next try.
 const REOPEN_LIMIT = 3
 const REOPEN_DELAY_MS = 500
+// Only a watch that stayed up this long clears the count: a CLI can print a list and exit, forever.
+const SETTLED_MS = 10_000
 
 const UNSUPPORTED = 'This board keeps its configuration in backlog.config.yml (a custom folder or root configuration), which is not supported. Boards in backlog/ or .backlog/ work.'
 
@@ -23,6 +25,8 @@ const UNSUPPORTED = 'This board keeps its configuration in backlog.config.yml (a
 export async function openSource(root: string, options: {
   backlogPath: string
   io?: Discovery
+  /** How long a watch must stay up to count as working. Tests shorten it. */
+  settledMs?: number
   onState(state: SourceState): void
   onStale(): void
 }): Promise<{ close(): Promise<void> }> {
@@ -90,16 +94,17 @@ export async function openSource(root: string, options: {
     // A change from what the last run started with is the cue to try again after giving up.
     startedWith = await config()
     if (closed) return
+    const startedAt = Date.now()
     try {
       stopCli = watchTasks(binary, root, {
         onTasks: next => then(async () => {
-          reopened = 0
           tasks = next
           // Without a config that reads, this throws and says why.
           project ??= await readProject(root, folder!)
           await publish()
         }),
         onError: error => then(async () => {
+          if (Date.now() - startedAt >= (options.settledMs ?? SETTLED_MS)) reopened = 0
           // Deleting the board folder stops the CLI too. That is a restart, not an error.
           if ((await locateBoard(root)).stamp !== location.stamp) restart()
           else if (error instanceof SchemaError) fail(error.state, error.message)
