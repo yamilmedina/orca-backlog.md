@@ -29,12 +29,14 @@ export function fakeOrca(roots: Record<string, string>) {
   let onSettings: (() => void) | undefined
   const calls: { method: string; params: unknown }[] = []
   const posts: unknown[] = []
+  /** Host of a workspace that is not on this computer. */
+  const hosts: Record<string, string> = {}
   /** Runs once, inside the next call of its method, before that call is answered. */
   const during = new Map<string, () => unknown>()
   const context = () => ({ workspaceId: focus, branch: 'main', displayName: focus, terminals: [] })
   const results: Record<string, () => unknown> = {
     'workspace.readContext': context,
-    'workspace.list': () => ({ truncated: false, workspaces: Object.entries(roots).map(([id, path]) => ({ id, path, kind: 'worktree', name: id, branch: 'main', hostId: 'local', projectId: `project-${id}` })) }),
+    'workspace.list': () => ({ truncated: false, workspaces: Object.entries(roots).map(([id, path]) => ({ id, path, kind: 'worktree', name: id, branch: 'main', hostId: hosts[id] ?? 'local', projectId: `project-${id}` })) }),
     'project.list': () => ({ truncated: false, projects: Object.entries(roots).map(([id, path]) => ({ id: `project-${id}`, name: id, path, hostId: 'local', kind: 'git' })) })
   }
   const orca = {
@@ -61,7 +63,7 @@ export function fakeOrca(roots: Record<string, string>) {
     log() {}
   } as unknown as OrcaWorkerApi
   return {
-    orca, calls, posts, during,
+    orca, calls, posts, during, hosts,
     request: async <T>(name: string, input?: unknown) => await handlers.get(name)!(input) as T,
     /** Moves the focus and tells the worker, without waiting for it to read the board. */
     focus(id: string) { focus = id; void onFocus?.({ context: context() }) },
