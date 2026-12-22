@@ -69,8 +69,8 @@ The plugin runs as a `trusted-worker`: its code runs in a Node.js process with y
 ## Behavior worth knowing
 
 - Tasks that exist only on another branch are listed. Their actions are disabled, because this checkout has no file for them.
-- A dispatched agent is told to run every `backlog` command from the folder of the board it was dispatched from, not from its new worktree. Status changes it makes therefore show up in that checkout.
-- **Start** creates the worktree from your project's default base. A task that is not committed there is not in the new worktree.
+- A dispatched agent works on the board in its own worktree. Its status changes show up there, and reach the checkout you dispatched from when its branch is merged.
+- **Start** and **Dispatch** create the worktree from your project's default base. A task that is not committed there is not in the new worktree.
 - Dispatch is unavailable while `startCommand` is set.
 - The last configured status counts as done, whatever its name.
 - `config.yml` is read by a small parser that understands one-line and indented lists, but not YAML anchors, aliases or block scalars.
