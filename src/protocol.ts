@@ -69,3 +69,6 @@ declare module 'orca' {
     'tasks.changed': Snapshot
   }
 }
+
+export const OTHER_BRANCH = 'This task exists only on another branch, so it has no file here. Check out that branch to open, start or dispatch it.'
+export const DISPATCH_UNAVAILABLE = 'Dispatch needs an empty Start command: a custom command creates its workspace outside Orca, so the plugin cannot target it with a prompt.'
