@@ -1,0 +1,206 @@
+// What the CLI's task list does not carry: where the board is, its config, milestones and files.
+import { watch, type FSWatcher } from 'node:fs'
+import { readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import type { Project } from './protocol.ts'
+
+export const TASK_ID = /^[A-Za-z]+-\d+(\.\d+)*$/
+export const isTaskId = (id: unknown): id is string => typeof id === 'string' && TASK_ID.test(id)
+
+const DEFAULT_PRIORITIES = ['High', 'Medium', 'Low']
+const DEFAULT_TYPES = ['bug', 'feature', 'enhancement', 'task', 'chore', 'docs', 'spike']
+// In the order the CLI prefers them.
+const FOLDERS = ['backlog', '.backlog']
+const ROOT_CONFIG = 'backlog.config.yml'
+const MAX_MILESTONE_BYTES = 64 * 1024
+
+/** `stamp` changes when a board appears, disappears or is replaced by another one. */
+export type BoardLocation = { stamp: string } & (
+  | { kind: 'board'; folder: string }
+  | { kind: 'unsupported' }
+  | { kind: 'none' })
+
+const exists = (path: string) => stat(path).then(() => true, () => false)
+
+export async function locateBoard(root: string): Promise<BoardLocation> {
+  // The CLI reads this file before any folder. It is how custom folders and root config are stored.
+  if (await exists(join(root, ROOT_CONFIG))) return { kind: 'unsupported', stamp: 'unsupported' }
+  for (const folder of FOLDERS) {
+    if (!await exists(join(root, folder, 'config.yml'))) continue
+    const { ino, birthtimeMs } = await stat(join(root, folder))
+    return { kind: 'board', folder, stamp: `${folder}:${ino}:${birthtimeMs}` }
+  }
+  return { kind: 'none', stamp: 'none' }
+}
+
+// Supported YAML subset: a top-level key with a single-line flow sequence or an indented block
+// sequence of plain, single-quoted or JSON-compatible double-quoted strings. Scalars are parsed
+// one by one so commas and quotes inside names stay intact.
+function yamlScalar(text: string): string {
+  const value = text.trim()
+  const quoted = value.startsWith('"') ? value.match(/^"(?:\\.|[^"\\])*"/) : value.startsWith("'") ? value.match(/^'(?:''|[^'])*'/) : undefined
+  if (quoted === undefined) return value.replace(/\s+#.*$/, '').trim()
+  // Only a comment may follow the closing quote.
+  if (!quoted || !/^\s*(#.*)?$/.test(value.slice(quoted[0].length))) throw new Error('Invalid quoted value.')
+  return value.startsWith('"') ? JSON.parse(quoted[0]) : quoted[0].slice(1, -1).replace(/''/g, "'")
+}
+
+// Returns undefined when the key is absent and throws when its list is malformed.
+export function configList(config: string, key: string): string[] | undefined {
+  const lines = config.split(/\r?\n/)
+  const index = lines.findIndex(line => new RegExp(`^${key}\\s*:`).test(line))
+  if (index < 0) return undefined
+  const tail = lines[index].replace(new RegExp(`^${key}\\s*:\\s*`), '')
+  let result: string[]
+  if (tail.startsWith('[')) {
+    const items = tail.match(/"(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,\[\]]+/g) || []
+    result = items.filter(item => item.trim() && !item.trim().startsWith('#')).map(yamlScalar)
+  } else {
+    result = []
+    for (const line of lines.slice(index + 1)) {
+      if (/^\S/.test(line) && !line.startsWith('#')) break
+      const match = line.match(/^\s+-\s+(.*)$/)
+      if (match) result.push(yamlScalar(match[1]))
+    }
+  }
+  if (result.some(item => !item)) throw new Error(`Invalid Backlog ${key}.`)
+  return result
+}
+
+const inside = (root: string, path: string) => {
+  const remainder = relative(root, path)
+  return remainder !== '' && remainder !== '..' && !remainder.startsWith(`..${sep}`) && !isAbsolute(remainder)
+}
+
+async function readMilestones(folder: string): Promise<Project['milestones']> {
+  let root: string
+  let names: string[]
+  try {
+    root = await realpath(join(folder, 'milestones'))
+    // A milestones folder that links outside the board is not read.
+    if (!inside(await realpath(folder), root)) return []
+    names = (await readdir(root)).filter(name => name.toLowerCase().endsWith('.md')).sort()
+  } catch { return [] }
+  const found = new Map<string, string>()
+  for (const name of names) {
+    try {
+      const path = await realpath(join(root, name))
+      const info = await stat(path)
+      if (!inside(root, path) || !info.isFile() || info.size > MAX_MILESTONE_BYTES) continue
+      const lines = (await readFile(path, 'utf8')).split(/\r?\n/)
+      if (lines[0]?.trim() !== '---') continue
+      const end = lines.indexOf('---', 1)
+      const front = lines.slice(1, end < 0 ? undefined : end)
+      const field = (key: string) => {
+        const line = front.find(item => item.startsWith(`${key}:`))
+        return line ? yamlScalar(line.slice(key.length + 1)) : ''
+      }
+      const id = field('id')
+      if (id && !found.has(id)) found.set(id, field('title') || id)
+    } catch { /* A file that cannot be read or parsed only loses its title. */ }
+  }
+  return [...found].map(([id, title]) => ({ id, title }))
+}
+
+// Throws when config.yml is unreadable or malformed, so a half-edited file is never published.
+export async function readProject(root: string, folder: string): Promise<Project> {
+  const config = await readFile(join(root, folder, 'config.yml'), 'utf8')
+  const statuses = configList(config, 'statuses')
+  if (!statuses?.length) throw new Error('Backlog config has no statuses.')
+  const list = (key: string, fallback: string[]) => { const value = configList(config, key); return value?.length ? value : fallback }
+  const name = config.match(/^project_name\s*:\s*(.+)$/m)?.[1]
+  return {
+    key: null,
+    name: (name && yamlScalar(name)) || basename(root),
+    path: root,
+    statuses,
+    priorities: list('priorities', DEFAULT_PRIORITIES),
+    types: list('types', DEFAULT_TYPES),
+    milestones: await readMilestones(join(root, folder))
+  }
+}
+
+/** Lower-case ids that have a task file in this checkout. */
+export async function taskFileIds(root: string, folder: string): Promise<Set<string>> {
+  const names = await readdir(join(root, folder, 'tasks')).catch(() => [])
+  return new Set(names.map(name => name.toLowerCase()).filter(name => name.endsWith('.md')).map(name => name.slice(0, -3).split(' - ')[0]))
+}
+
+/** The task's file relative to `root`. Resolved on press: filenames are data and symlinks may leave the repository. */
+export async function taskFile(root: string, folder: string, id: string): Promise<string> {
+  if (!isTaskId(id)) throw new Error('Invalid task id.')
+  const canonical = await realpath(root)
+  const directory = await realpath(join(canonical, folder, 'tasks'))
+  if (!inside(canonical, directory)) throw new Error('The task folder is not inside the repository.')
+  const wanted = id.toLowerCase()
+  const matches = (await readdir(directory)).filter(name => {
+    const lower = name.toLowerCase()
+    return lower.endsWith('.md') && (lower === `${wanted}.md` || lower.startsWith(`${wanted} - `))
+  })
+  if (matches.length !== 1) throw new Error('Task Markdown file is missing or ambiguous.')
+  const path = await realpath(join(directory, matches[0]))
+  if (!inside(canonical, path) || !path.toLowerCase().endsWith('.md') || !(await stat(path)).isFile()) {
+    throw new Error('The task file must be a Markdown file inside the repository.')
+  }
+  // editor.open accepts a workspace-relative path, after canonical containment checks.
+  return relative(canonical, path)
+}
+
+/**
+ * Watches folders, not files: editors replace files, and `milestones` may appear later. `onLayout`
+ * means `location` is stale and the board must be located again; `onData` that config or
+ * milestones may have changed. Returns a function that stops everything.
+ */
+export async function watchBoard(root: string, location: BoardLocation, handlers: { onData(): void; onLayout(): void }, delayMs = 150): Promise<() => void> {
+  let closed = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let milestones: FSWatcher | undefined
+  const watchers: FSWatcher[] = []
+  const close = () => {
+    closed = true
+    clearTimeout(timer)
+    milestones?.close()
+    for (const watcher of watchers) watcher.close()
+  }
+  const schedule = () => {
+    if (closed) return
+    clearTimeout(timer)
+    timer = setTimeout(() => void check(), delayMs)
+  }
+  const open = (path: string, onEvent: (name: string | null, event: string) => void): FSWatcher | undefined => {
+    try {
+      const watcher = watch(path, (event, name) => onEvent(name === null ? null : String(name), event))
+      watcher.on('error', schedule)
+      return watcher
+    } catch { return undefined }
+  }
+  const armMilestones = () => {
+    if (!closed && !milestones && location.kind === 'board') milestones = open(join(root, location.folder, 'milestones'), schedule)
+  }
+  const check = async () => {
+    const now = await locateBoard(root)
+    if (closed) return
+    if (now.stamp !== location.stamp) {
+      close()
+      handlers.onLayout()
+      return
+    }
+    armMilestones()
+    handlers.onData()
+  }
+  const names = [...FOLDERS, ROOT_CONFIG]
+  const atRoot = open(root, name => { if (name === null || names.includes(name)) schedule() })
+  if (atRoot) watchers.push(atRoot)
+  for (const folder of FOLDERS) {
+    const watcher = open(join(root, folder), (name, event) => {
+      // A replaced folder leaves the old watcher pointing at nothing.
+      if (event === 'rename' && name === 'milestones') { milestones?.close(); milestones = undefined }
+      if (name === null || name === 'config.yml' || name === 'milestones' || name === folder) schedule()
+    })
+    if (watcher) watchers.push(watcher)
+  }
+  armMilestones()
+  // Catches a change made between locating the board and watching it.
+  schedule()
+  return close
+}
