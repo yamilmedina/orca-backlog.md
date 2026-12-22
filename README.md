@@ -1,6 +1,6 @@
 # Backlog.md Boards
 
-An [Orca](https://github.com/stablyai/orca) plugin that shows the [Backlog.md](https://github.com/MrLesk/Backlog.md) **2.x** tasks of the repository you are focused on, in the right sidebar.
+An Orca plugin that shows the [Backlog.md](https://github.com/MrLesk/Backlog.md) **2.x** tasks of the repository you are focused on, in the right sidebar.
 
 - One line per task, grouped by the statuses in your config. Click a task to see its details and actions.
 - Search by id, title or label, and filter by milestone, priority, type, label, assignee or readiness.
