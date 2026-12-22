@@ -2,7 +2,7 @@
 
 An Orca plugin that shows the [Backlog.md](https://github.com/MrLesk/Backlog.md) **2.x** tasks of the repository you are focused on, in the right sidebar.
 
-- One line per task, grouped by the statuses in your config. Click a task to see its details and actions.
+- One card per task, grouped by the statuses in your config: the title, then the id, high priority and labels. Press the title to see the milestone, priority, checks and actions. **Start** on a closed card opens it and asks for confirmation at once.
 - Search by id, title or label, and filter by milestone, priority, type, label, assignee or readiness.
 - **Start** creates a worktree for the task. **Dispatch** also gives the agent a prompt. Both ask you to confirm the exact call first.
 - **Open** opens the task's Markdown file.
@@ -76,6 +76,8 @@ The plugin runs as a `trusted-worker`: its code runs in a Node.js process with y
 - The last configured status counts as done, whatever its name.
 - `config.yml` is read by a small parser that understands flow lists (on one line or several) and block lists, but not YAML anchors, aliases or block scalars.
 - A task whose status differs from a configured one only in case is listed, counted and hidden as that status.
+- If the CLI watch stops, it is restarted up to three times. The count starts again only after a watch has stayed up for 10 seconds.
+- The panel reads one board at a time and retries a failed read once before it shows the error.
 
 ## Security
 

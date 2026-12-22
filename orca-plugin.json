@@ -3,7 +3,7 @@
   "id": "backlog-md-boards",
   "name": "Backlog.md Boards",
   "version": "0.1.0",
-  "description": "Search, filter and start the Backlog.md 2.x tasks of the focused repository: one line per task, a status-bar counter, and a confirmation before anything is created.",
+  "description": "Search, filter and start the Backlog.md 2.x tasks of the focused repository: one card per task, a status-bar counter, and a confirmation before anything is created.",
   "author": {
     "name": "yamilmedina",
     "url": "https://github.com/yamilmedina"
