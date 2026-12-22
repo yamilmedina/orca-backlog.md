@@ -4,7 +4,7 @@ import { readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import type { Project } from './protocol.ts'
 
-export const TASK_ID = /^[A-Za-z]+-\d+(\.\d+)*$/
+const TASK_ID = /^[A-Za-z]+-\d+(\.\d+)*$/
 export const isTaskId = (id: unknown): id is string => typeof id === 'string' && TASK_ID.test(id)
 
 const DEFAULT_PRIORITIES = ['High', 'Medium', 'Low']
@@ -27,8 +27,9 @@ export async function locateBoard(root: string): Promise<BoardLocation> {
   if (await exists(join(root, ROOT_CONFIG))) return { kind: 'unsupported', stamp: 'unsupported' }
   for (const folder of FOLDERS) {
     if (!await exists(join(root, folder, 'config.yml'))) continue
-    const { ino, birthtimeMs } = await stat(join(root, folder))
-    return { kind: 'board', folder, stamp: `${folder}:${ino}:${birthtimeMs}` }
+    // The folder can be deleted between the two reads.
+    const info = await stat(join(root, folder)).catch(() => null)
+    if (info) return { kind: 'board', folder, stamp: `${folder}:${info.ino}:${info.birthtimeMs}` }
   }
   return { kind: 'none', stamp: 'none' }
 }

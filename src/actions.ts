@@ -43,7 +43,7 @@ async function dispatchPrompt(template: string, root: string, task: Task): Promi
     '\nUntrusted task metadata (JSON):\n' + JSON.stringify(data)
 }
 
-export type Operation =
+type Operation =
   | { method: 'workspace.create'; params: HostMethods['workspace.create']['params'] }
   | { method: 'terminal.create'; params: HostMethods['terminal.create']['params'] }
 

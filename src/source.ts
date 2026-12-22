@@ -92,8 +92,8 @@ export async function openSource(root: string, options: {
         stopCli = watchTasks(binary, root, {
           onTasks: next => then(async () => {
             tasks = next
-            if (!project) await reread()
-            if (!project) await readProject(root, folder!)
+            // Without a config that reads, this throws and says why.
+            project ??= await readProject(root, folder!)
             await publish()
           }),
           onError: error => then(async () => {
