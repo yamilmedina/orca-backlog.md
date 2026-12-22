@@ -3,7 +3,7 @@ import { basename } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { HostMethods } from 'orca/host'
 import { isTaskId, locateBoard, taskFile } from './board.ts'
-import { DISPATCH_UNAVAILABLE, OTHER_BRANCH, type ActionInput, type ActionPreview, type Board, type PluginSettings, type Task, type TaskRef } from './protocol.ts'
+import { OTHER_BRANCH, type ActionInput, type ActionPreview, type Board, type PluginSettings, type Task, type TaskRef } from './protocol.ts'
 
 // Orca's accepted agent identifiers, from the generated agent.resume contract (API 1.8).
 const ACCEPTED = new Set('claude codebuddy codex qoder qoder-cn qwen-code gemini antigravity opencode opencode2 pi mimo-code droid grok devin omp prime-agent copilot cursor kimi muse zcode dsh jcode kiro hermes'.split(' '))
@@ -40,7 +40,7 @@ function existingWorktree(rows: { name: string; path: string }[], name: string):
   return rows.flatMap(row => [row.name, basename(row.path)]).find(candidate => taken.test(candidate))
 }
 
-async function dispatchPrompt(template: string, root: string, task: Task): Promise<string> {
+async function startPrompt(template: string, root: string, task: Task): Promise<string> {
   // Relative to the repository: the agent works on the board of its own worktree.
   const data = { id: task.id, title: task.title, path: await taskPath(root, task.id) }
   // JSON quoting and an explicit data boundary keep the title and path from reading as instructions.
@@ -64,9 +64,9 @@ export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionIn
   const { board, settings } = on
   const task = findTask(board, input)
   if (!agents(settings.agents).includes(input.agent)) throw new Error('Agent is not an accepted agent in the Agents setting.')
-  if (input.action !== 'start' && input.action !== 'dispatch') throw new Error('Invalid action.')
-  const custom = settings.startCommand.trim()
-  if (input.action === 'dispatch' && custom) throw new Error(DISPATCH_UNAVAILABLE)
+  if (input.action !== 'start' && input.action !== 'worktree') throw new Error('Invalid action.')
+  // The command replaces Start only. Worktree only is always a plain worktree.
+  const custom = input.action === 'start' ? settings.startCommand.trim() : ''
   const requireMethod = (method: Parameters<typeof host.has>[0]) => {
     if (!host.has(method)) throw new Error(`This Orca host lacks ${method}. Update Orca to use this action.`)
   }
@@ -93,7 +93,7 @@ export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionIn
   } else {
     requireMethod('workspace.create')
     const name = task.id.toLowerCase()
-    const prompt = input.action === 'dispatch' ? { prompt: await dispatchPrompt(settings.dispatchPrompt, board!.root, task) } : {}
+    const prompt = input.action === 'start' ? { prompt: await startPrompt(settings.startPrompt, board!.root, task) } : {}
     operation = { method: 'workspace.create', params: { projectId, ...(hostId ? { hostId } : {}), name, agent: input.agent, ...prompt } }
     target = { kind: 'worktree', name }
     existing = existingWorktree(listing.workspaces.filter(item => item.projectId === projectId && item.hostId === hostId), name)

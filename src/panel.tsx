@@ -1,10 +1,10 @@
 import {
   atom, Box, Button, Callout, Code, Collapsible, EmptyState, Input, KeyValue, List, ListItem, Markdown,
-  plugin, read, Row, Select, set, Stack, Text, type PanelContext
+  plugin, read, Row, Select, set, Spinner, Stack, Text, type PanelContext
 } from 'orca'
 import { currentFilters, FiltersPanel } from './filters-panel.tsx'
 import { matchesFilters, matchesSearch, statusSections } from './filters.ts'
-import { DISPATCH_UNAVAILABLE, OTHER_BRANCH, type ActionInput, type ActionPreview, type Board, type PanelOptions, type Problem, type Snapshot, type Task } from './protocol.ts'
+import { OTHER_BRANCH, type ActionInput, type ActionPreview, type Board, type PanelOptions, type Problem, type Snapshot, type Task } from './protocol.ts'
 
 export const snapshot = atom<Snapshot>({ state: 'loading' })
 const search = atom('search', '', { persist: 'plugin' })
@@ -15,7 +15,7 @@ export const opened = atom<string | null>(null)
 export type Feedback = { key: string } & (
   | { kind: 'confirm'; input: ActionInput; preview: ActionPreview }
   | { kind: 'error'; title: string; message: string }
-  | { kind: 'done'; title: string })
+  | { kind: 'done'; title: string; text: string })
 export const feedback = atom<Feedback | null>(null)
 // Separate, so opening a task to read it keeps a confirmation that is waiting.
 const openError = atom<{ key: string; message: string } | null>(null)
@@ -23,10 +23,15 @@ const openError = atom<{ key: string; message: string } | null>(null)
 const busy = atom(false)
 // The confirmed call that has not ended. Orca can take a while, so the card says so.
 export const running = atom<{ root: string | null; key: string; text: string } | null>(null)
+// A task whose Start or Worktree only was pressed while another one was being created.
+export const waiting = atom<{ root: string | null; key: string } | null>(null)
 // An agent chosen during a prepare. The worker keeps whichever prepare ends last, so they take turns.
 let queued: string | null = null
 // Orca draws nothing past 5,000 nodes, and a closed card is 12.
 const MAX_CARDS = 200
+// Orca refuses a longer text, and puts a placeholder where a longer value was.
+const MAX_TEXT = 16_384
+const MAX_VALUE = 1024
 
 const titles: Record<Problem, string> = {
   'no-workspace': 'No workspace selected', 'no-backlog': 'No Backlog.md found', 'unsupported-layout': 'Board layout not supported',
@@ -38,6 +43,15 @@ const keyOf = (task: { project: string | null; id: string }) => `${task.project 
 const isHigh = (task: Task) => task.priority?.toLowerCase() === 'high'
 const agentFor = (options: PanelOptions) => options.agents.includes(read(chosenAgent)) ? read(chosenAgent) : options.agents[0]
 const rootOf = (value: Snapshot) => value.state === 'ready' ? value.board.root : null
+const shorten = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text
+// A press that has to be ignored says so, unless the task's own progress line already does.
+function isWaiting(key: string): boolean {
+  if (!read(busy)) return false
+  const work = read(running)
+  const root = rootOf(read(snapshot))
+  if (work && !(work.key === key && work.root === root)) set(waiting, { root, key })
+  return true
+}
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 function show(next: Snapshot): void {
@@ -123,34 +137,49 @@ function chooseAgent(input: ActionInput, agent: string): void {
   else void prepare({ ...input, agent })
 }
 
-async function confirm(key: string, preview: ActionPreview): Promise<void> {
+async function confirm(input: ActionInput, preview: ActionPreview): Promise<void> {
   if (read(busy)) return
+  const key = keyOf(input)
   const root = rootOf(read(snapshot))
   const worktree = preview.target.kind === 'worktree'
   set(busy, true)
   set(running, { root, key, text: worktree ? 'Creating the worktree…' : 'Running the command…' })
   try {
     await plugin.request('tasks.confirm', { token: preview.token })
-    if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'done', title: worktree ? 'Worktree created' : 'Command started' })
+    if (rootOf(read(snapshot)) === root) set(feedback, {
+      key, kind: 'done', title: worktree ? 'Worktree created' : 'Command started',
+      text: !worktree ? 'It runs in a terminal of the main workspace.' : input.action === 'start' ? 'The agent was given the task.' : "The task's status was not changed."
+    })
   } catch (error) {
     if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'error', title: worktree ? 'Could not create the worktree' : 'Could not run the command', message: message(error) })
-  } finally { set(busy, false); set(running, null) }
+  } finally { set(busy, false); set(running, null); set(waiting, null) }
 }
 
 function Confirmation({ value, agents }: { value: Extract<Feedback, { kind: 'confirm' }>; agents: string[] }) {
   const { preview, input } = value
   const { target } = preview
+  const work = read(running)
+  const [title, effect] = target.kind === 'command' ? ['Run the Start command?', 'Runs your Start command. The plugin gives the agent no prompt.']
+    : input.action === 'start' ? ['Start this task?', 'Creates a worktree and gives the agent the task.']
+      : ['Create a worktree only?', 'Creates a worktree and opens the agent without the task.']
+  const command = target.kind === 'command' ? target.command : ''
   return <Stack gap="sm">
-    <Text weight="semibold">{input.action === 'dispatch' ? 'Dispatch an agent on this task?' : target.kind === 'worktree' ? 'Start in a new worktree?' : 'Run the Start command?'}</Text>
+    <Text weight="semibold">{title}</Text>
+    <Text size="xs">{effect}</Text>
     <KeyValue items={[{ label: 'Project', value: preview.project },
-      target.kind === 'worktree' ? { label: 'Worktree', value: target.name } : { label: 'Command', value: target.command, code: true }]} />
+      target.kind === 'worktree' ? { label: 'Worktree', value: target.name } : { label: 'Command', value: shorten(command, MAX_VALUE), code: true }]} />
+    {command.length > MAX_VALUE ? <Text muted size="xs">{`Shortened here: the command is ${command.length} characters. Details shows the call.`}</Text> : null}
     {preview.existing ? <Callout tone="warning">{`This project already has a worktree named ${preview.existing}. This creates another.`}</Callout> : null}
     {/* A confirmation is only valid for the call it showed, so another agent needs a new one. */}
     <Select label="Agent" value={input.agent} options={agents.map(agent => ({ value: agent, label: agent }))}
       onChange={agent => chooseAgent(input, agent)} />
-    <Collapsible title="Details"><Code block>{preview.call}</Code></Collapsible>
+    <Collapsible title="Details">
+      {preview.call.length > MAX_TEXT ? <Text muted size="xs">{`Shortened for display: the full call is ${preview.call.length} characters. The call that is made is complete.`}</Text> : null}
+      <Code block>{shorten(preview.call, MAX_TEXT)}</Code>
+    </Collapsible>
+    {work?.key === value.key ? <Spinner label={work.text} /> : null}
     <Row gap="sm" wrap>
-      <Button variant="solid" tone="accent" size="sm" onPress={() => confirm(value.key, preview)}>{target.kind === 'worktree' ? 'Create worktree' : 'Run command'}</Button>
+      <Button variant="solid" tone="accent" size="sm" onPress={() => confirm(input, preview)}>{target.kind === 'worktree' ? 'Create worktree' : 'Run command'}</Button>
       <Button variant="ghost" size="sm" onPress={() => { if (!read(busy)) set(feedback, null) }}>Cancel</Button>
     </Row>
   </Stack>
@@ -167,20 +196,22 @@ function TaskDetails({ task, board, options }: { task: Task; board: Board; optio
     project?.milestones.find(item => item.id === task.milestone)?.title ?? task.milestone, isHigh(task) ? null : task.priority,
     task.criteria.total ? `${task.criteria.done}/${task.criteria.total} checks` : null
   ].filter(Boolean).join(' · ')
-  const dispatch = () => prepare({ project: task.project, id: task.id, agent: agent!, action: 'dispatch' })
+  const worktreeOnly = () => {
+    if (isWaiting(key)) return
+    return prepare({ project: task.project, id: task.id, agent: agent!, action: 'worktree' })
+  }
   return <Stack gap="sm">
     {facts ? <Text muted size="xs">{facts}</Text> : null}
     {task.onOtherBranch ? <Callout tone="warning">{OTHER_BRANCH}</Callout> : null}
     <Row gap="sm" wrap>
-      <Button variant="ghost" size="sm" disabled={task.onOtherBranch || !agent || options.dispatchBlocked} onPress={dispatch}>Dispatch</Button>
+      <Button variant="ghost" size="sm" disabled={task.onOtherBranch || !agent} onPress={worktreeOnly}>Worktree only</Button>
       <Button variant="ghost" size="sm" disabled={task.onOtherBranch} onPress={() => openTask(task)}>Open</Button>
     </Row>
     {!agent ? <Text muted size="xs">No accepted agents in the Agents setting.</Text> : null}
-    {options.dispatchBlocked ? <Text muted size="xs">{DISPATCH_UNAVAILABLE}</Text> : null}
     {failedOpen ? <Callout tone="danger" title="Could not open the task">{failedOpen.message}</Callout> : null}
     {result?.kind === 'confirm' ? <Confirmation value={result} agents={options.agents} /> : null}
     {result?.kind === 'error' ? <Callout tone="danger" title={result.title}>{result.message}</Callout> : null}
-    {result?.kind === 'done' ? <Callout tone="success" title={result.title}>The task's status was not changed.</Callout> : null}
+    {result?.kind === 'done' ? <Callout tone="success" title={result.title}>{result.text}</Callout> : null}
   </Stack>
 }
 
@@ -194,11 +225,15 @@ function taskCard(task: Task, board: Board, options: PanelOptions) {
     if (open) { set(feedback, null); set(openError, null) }
   }
   const startHere = () => {
-    if (read(busy)) return
+    if (isWaiting(key)) return
     set(opened, key)
     return prepare({ project: task.project, id: task.id, agent: agent!, action: 'start' })
   }
   const work = read(running)
+  const result = read(feedback)
+  // The confirmation shows the spinner above its buttons; this is for when it is not on screen.
+  const workHere = work?.key === key && work.root === board.root && !(open && result?.kind === 'confirm' && result.key === key)
+  const blocked = read(waiting)
   const summary = [task.id, isHigh(task) ? 'high' : null, ...task.labels, task.onOtherBranch ? 'other branch' : null].filter(Boolean).join(' · ')
   return <Box key={`${key}:card`} border radius="md" padding="xs" gap="sm">
     <Box direction="row" align="start">
@@ -221,7 +256,9 @@ function taskCard(task: Task, board: Board, options: PanelOptions) {
       <TaskDetails task={task} board={board} options={options} />
     </Box> : null}
     {/* Outside the details, so closing the card does not hide it. */}
-    {work?.key === key && work.root === board.root ? <Box paddingX="sm" paddingY="xs"><Text muted size="xs">{work.text}</Text></Box> : null}
+    {workHere ? <Box paddingX="sm" paddingY="xs"><Spinner label={work.text} /></Box> : null}
+    {work && blocked?.key === key && blocked.root === board.root
+      ? <Box paddingX="sm" paddingY="xs"><Text tone="warning" size="xs">Another task is still being set up. Press again when it has finished.</Text></Box> : null}
   </Box>
 }
 

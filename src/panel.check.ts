@@ -2,7 +2,7 @@
 // person reaches by pressing is set directly, because a scenario cannot press.
 import { defineCheck } from 'orca/testing'
 import { set } from 'orca'
-import { feedback, opened, running, snapshot as shownSnapshot, type Feedback } from './panel.tsx'
+import { feedback, opened, running, snapshot as shownSnapshot, waiting, type Feedback } from './panel.tsx'
 import { board, preview, problems, ready, task } from './panel-data.ts'
 import type { Snapshot } from './protocol.ts'
 
@@ -13,34 +13,42 @@ const mixed = ready({ tasks: [
   ...board.tasks
 ] })
 const snapshot = (value: Snapshot = ready()) => ({ requests: { 'tasks.get': value } })
-type Over = { options?: Parameters<typeof ready>[1]; also?: () => void }
-const showing = (id: string, state: Feedback | null = null, { options, also }: Over = {}) => ({
+type Over = { also?: () => void }
+const showing = (id: string, state: Feedback | null = null, { also }: Over = {}) => ({
   requests: { 'tasks.get': () => {
-    const board = ready({}, options)
+    const value = ready()
     // The panel clears these when another board arrives, so this board has to be the one shown first.
-    set(shownSnapshot, board)
+    set(shownSnapshot, value)
     set(opened, `/${id}`)
     set(feedback, state)
     also?.()
-    return board
+    return value
   } }
 })
-const confirming = (action: 'start' | 'dispatch', existing?: string, also?: () => void) => showing('TASK-12', {
+type Shown = ReturnType<typeof preview>
+const confirming = (action: 'start' | 'worktree', over: Partial<Shown> = {}, also?: () => void) => showing('TASK-12', {
   key: '/TASK-12', kind: 'confirm', input: { project: null, id: 'TASK-12', agent: 'claude', action },
-  preview: { ...preview(action === 'dispatch'), ...(existing ? { existing } : {}) }
+  preview: { ...preview(action === 'start'), ...over }
 }, { also })
+const commandCall = (command: string): Partial<Shown> => ({
+  target: { kind: 'command', command },
+  call: 'terminal.create\n' + JSON.stringify({ workspaceId: 'demo', title: 'TASK-12', command }, null, 2)
+})
+const creating = () => set(running, { root: board.root, key: '/TASK-12', text: 'Creating the worktree…' })
 
 // Every scenario with an open card. panel.test.tsx renders each and looks inside the card.
 export const openCards = {
   openTask: showing('TASK-12'),
   otherBranch: showing('TASK-21'),
   confirmStart: confirming('start'),
-  confirmDispatch: confirming('dispatch'),
-  existingWorktree: confirming('start', 'task-12'),
-  creating: confirming('start', undefined, () => set(running, { root: board.root, key: '/TASK-12', text: 'Creating the worktree…' })),
-  created: showing('TASK-12', { key: '/TASK-12', kind: 'done', title: 'Worktree created' }),
-  failed: showing('TASK-12', { key: '/TASK-12', kind: 'error', title: 'Could not create the worktree', message: 'A worktree named task-12 already exists.' }),
-  dispatchBlocked: showing('TASK-12', null, { options: { dispatchBlocked: true } })
+  confirmWorktreeOnly: confirming('worktree'),
+  confirmCommand: confirming('start', commandCall('make task ID=TASK-12')),
+  longCommand: confirming('start', commandCall(`make task ${'--with-a-long-option '.repeat(100)}`)),
+  existingWorktree: confirming('start', { existing: 'task-12' }),
+  creating: confirming('start', {}, creating),
+  waiting: showing('TASK-15', null, { also: () => { creating(); set(waiting, { root: board.root, key: '/TASK-15' }) } }),
+  created: showing('TASK-12', { key: '/TASK-12', kind: 'done', title: 'Worktree created', text: 'The agent was given the task.' }),
+  failed: showing('TASK-12', { key: '/TASK-12', kind: 'error', title: 'Could not create the worktree', message: 'A worktree named task-12 already exists.' })
 }
 
 export default defineCheck({

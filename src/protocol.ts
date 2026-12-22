@@ -33,12 +33,12 @@ export type PluginSettings = {
   counterStatus: string
   showDone: boolean
   startCommand: string
-  dispatchPrompt: string
+  startPrompt: string
   agents: string
 }
 
 /** What the panel needs from the settings. */
-export type PanelOptions = { showDone: boolean; agents: string[]; dispatchBlocked: boolean }
+export type PanelOptions = { showDone: boolean; agents: string[] }
 
 export type Problem =
   | 'no-workspace' | 'no-backlog' | 'unsupported-layout' | 'cli-missing' | 'cli-error' | 'old-version' | 'schema-error'
@@ -49,7 +49,8 @@ export type Snapshot =
   | { state: Problem; message: string }
 
 export type TaskRef = { project: string | null; id: string }
-export type ActionInput = TaskRef & { agent: string; action: 'start' | 'dispatch' }
+/** `start` gives the agent the task, or runs the Start command. `worktree` makes a plain worktree. */
+export type ActionInput = TaskRef & { agent: string; action: 'start' | 'worktree' }
 export type ActionPreview = {
   token: string
   project: string
@@ -73,5 +74,4 @@ declare module 'orca' {
   }
 }
 
-export const OTHER_BRANCH = 'This task exists only on another branch, so it has no file here. Check out that branch to open, start or dispatch it.'
-export const DISPATCH_UNAVAILABLE = 'Dispatch needs an empty Start command: a custom command creates its workspace outside Orca, so the plugin cannot target it with a prompt.'
+export const OTHER_BRANCH = 'This task exists only on another branch, so it has no file here. Check out that branch to open or start it.'

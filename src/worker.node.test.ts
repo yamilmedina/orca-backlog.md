@@ -128,7 +128,7 @@ test('applies a settings change without restarting the CLI', async () => {
   const run = await start()
   run.fake.changeSettings({ showDone: true, startCommand: 'make {id}', agents: 'codex' })
   const value = await run.until(value => value.state === 'ready' && value.options.showDone)
-  assert.deepEqual(value.state === 'ready' && value.options, { showDone: true, agents: ['codex'], dispatchBlocked: true })
+  assert.deepEqual(value.state === 'ready' && value.options, { showDone: true, agents: ['codex'] })
   await delay(100)
   assert.equal(await readFile(join(run.one, 'starts'), 'utf8'), '.')
 })

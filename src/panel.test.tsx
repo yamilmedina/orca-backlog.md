@@ -67,7 +67,7 @@ test('opens one card at a time and closes it on a second press', async () => {
   const view = await draw()
   await view.press(row('TASK-12'))
   assert.equal(view.find(row('TASK-12'))!.props.current, true)
-  assert.match(details(view, 'TASK-12')!.text, /^Public beta · 0\/3 checks Dispatch Open$/)
+  assert.match(details(view, 'TASK-12')!.text, /^Public beta · 0\/3 checks Worktree only Open$/)
   assert.equal(view.findAll(start('TASK-12')).length, 1)
   assert.equal(view.find(start('TASK-12'))!.props.variant, 'solid')
   await view.press(row('TASK-16'))
@@ -83,18 +83,18 @@ test('opens one card at a time and closes it on a second press', async () => {
 test('opens the card and asks for confirmation from the closed Start, creating nothing', async () => {
   const view = await draw(ready(), { 'tasks.prepare': preview() })
   await view.press(start('TASK-15'))
-  assert.match(details(view, 'TASK-15')!.text, /Start in a new worktree\?/)
+  assert.match(details(view, 'TASK-15')!.text, /Start this task\?/)
   assert.equal(view.findAll(start('TASK-15')).length, 1)
   assert.deepEqual(inputs(view, 'tasks.prepare'), [{ project: null, id: 'TASK-15', agent: 'claude', action: 'start' }])
   assert.deepEqual(inputs(view, 'tasks.confirm'), [])
   await clean(view)
 })
 
-test('explains why a task from another branch cannot be opened, started or dispatched', async () => {
+test('explains why a task from another branch cannot be opened or started', async () => {
   const view = await draw()
   await view.press(row('TASK-21'))
-  assert.ok(view.find({ type: 'Callout', text: /only on another branch.*open, start or dispatch/ }))
-  for (const query of [start('TASK-21'), button('Dispatch'), button('Open')]) assert.equal(view.find(query)!.disabled, true)
+  assert.ok(view.find({ type: 'Callout', text: /only on another branch.*open or start/ }))
+  for (const query of [start('TASK-21'), button('Worktree only'), button('Open')]) assert.equal(view.find(query)!.disabled, true)
   await clean(view)
 })
 
@@ -111,7 +111,7 @@ test('confirms in the open task, prepares again for another agent, then creates'
   await view.press(row('TASK-12'))
   await view.press(start('TASK-12'))
   const open = details(view, 'TASK-12')!
-  assert.match(open.text, /Start in a new worktree\?/)
+  assert.match(open.text, /Start this task\?/)
   assert.deepEqual(view.find({ type: 'KeyValue' })!.props.items, [{ label: 'Project', value: 'web-app' }, { label: 'Worktree', value: 'task-12' }])
   assert.equal(view.find({ type: 'Code' }), null)
   await view.toggle({ type: 'Collapsible', label: 'Details' })
@@ -140,7 +140,7 @@ test('keeps one Start in the card header, the same element open or closed', asyn
   await clean(view)
 })
 
-const controls = [button('Dispatch'), button('Create worktree'), button('Cancel'), { type: 'Select', label: 'Agent' }]
+const controls = [button('Worktree only'), button('Create worktree'), button('Cancel'), { type: 'Select', label: 'Agent' }]
 
 test('disables nothing while it prepares or creates, and ignores presses meanwhile', async () => {
   let slow = false
@@ -148,11 +148,11 @@ test('disables nothing while it prepares or creates, and ignores presses meanwhi
   const view = await draw(ready(), { 'tasks.prepare': () => answer(preview()), 'tasks.confirm': () => answer({ created: true }) })
   await view.press(start('TASK-12'))
   slow = true
-  for (const [act, prepares, confirms] of [[() => view.press(button('Dispatch')), 2, 0], [() => view.press(button('Create worktree')), 2, 1]] as const) {
+  for (const [act, prepares, confirms] of [[() => view.press(button('Worktree only')), 2, 0], [() => view.press(button('Create worktree')), 2, 1]] as const) {
     const pending = act()
     await delay(30)
     for (const query of [start('TASK-12'), start('TASK-15'), ...controls]) assert.equal(view.find(query)!.disabled, false, JSON.stringify(query))
-    const others = [start('TASK-12'), button('Dispatch'), button('Create worktree'), button('Cancel')].map(query => view.press(query))
+    const others = [start('TASK-12'), button('Worktree only'), button('Create worktree'), button('Cancel')].map(query => view.press(query))
     await Promise.all([pending, ...others])
     await delay(400)
     await view.settled()
@@ -172,7 +172,7 @@ test('starts nothing from a closed Start while another action is being prepared'
   await view.settled()
   assert.deepEqual(inputs(view, 'tasks.prepare'), [{ project: null, id: 'TASK-12', agent: 'claude', action: 'start' }])
   assert.equal(details(view, 'TASK-15'), null)
-  assert.match(details(view, 'TASK-12')!.text, /Start in a new worktree\?/)
+  assert.match(details(view, 'TASK-12')!.text, /Start this task\?/)
   await clean(view)
 })
 
@@ -195,14 +195,129 @@ test('prepares for the last agent chosen, one call at a time', async () => {
   await clean(view)
 })
 
-test('cancel creates nothing, and dispatch asks its own question', async () => {
-  const view = await draw(ready(), { 'tasks.prepare': preview(true) })
-  await view.press(row('TASK-12'))
-  await view.press(button('Dispatch'))
-  assert.match(details(view, 'TASK-12')!.text, /Dispatch an agent on this task\?/)
-  await view.press(button('Cancel'))
-  assert.equal(view.find(button('Create worktree')), null)
-  assert.deepEqual(inputs(view, 'tasks.confirm'), [])
+test('says which of the two it is and whether the agent gets the task', async () => {
+  const command = { ...preview(), target: { kind: 'command' as const, command: 'make task' } }
+  for (const [shown, press, title, text] of [
+    [preview(true), start('TASK-12'), 'Start this task?', 'Creates a worktree and gives the agent the task.'],
+    [preview(), button('Worktree only'), 'Create a worktree only?', 'Creates a worktree and opens the agent without the task.'],
+    [command, start('TASK-12'), 'Run the Start command?', 'Runs your Start command. The plugin gives the agent no prompt.']
+  ] as const) {
+    const view = await draw(ready(), { 'tasks.prepare': shown })
+    await view.press(row('TASK-12'))
+    await view.press(press)
+    assert.ok(view.find({ type: 'Text', text: title }))
+    assert.ok(view.find({ type: 'Text', text }))
+    await view.press(button('Cancel'))
+    assert.equal(view.find({ type: 'Text', text: title }), null)
+    assert.deepEqual(inputs(view, 'tasks.confirm'), [])
+    await clean(view)
+  }
+})
+
+test('says afterwards what was done, and claims no unchanged status for Start', async () => {
+  const command = { ...preview(), target: { kind: 'command' as const, command: 'make task' } }
+  for (const [shown, press, confirm, title, text] of [
+    [preview(true), start('TASK-12'), 'Create worktree', 'Worktree created', 'The agent was given the task.'],
+    [preview(), button('Worktree only'), 'Create worktree', 'Worktree created', "The task's status was not changed."],
+    [command, start('TASK-12'), 'Run command', 'Command started', 'It runs in a terminal of the main workspace.']
+  ] as const) {
+    const view = await draw(ready(), { 'tasks.prepare': shown, 'tasks.confirm': { created: true } })
+    await view.press(row('TASK-12'))
+    await view.press(press)
+    await view.press(button(confirm))
+    assert.equal(view.find({ type: 'Callout', label: title })!.text, `${title} ${text}`)
+    await clean(view)
+  }
+})
+
+test('shortens only what it shows of a call or command Orca would refuse', async () => {
+  const command = `make ${'x'.repeat(2000)} end`
+  const call = `terminal.create\n${'y'.repeat(20000)}`
+  const view = await draw(ready(), { 'tasks.prepare': { ...preview(), target: { kind: 'command' as const, command }, call }, 'tasks.confirm': { created: true } })
+  await view.press(start('TASK-12'))
+  const items = view.find({ type: 'KeyValue' })!.props.items as { value: string }[]
+  assert.ok(items[1]!.value.startsWith('make xxx') && items[1]!.value.length <= 1024)
+  assert.ok(view.find({ type: 'Text', text: `Shortened here: the command is ${command.length} characters. Details shows the call.` }))
+  await view.toggle({ type: 'Collapsible', label: 'Details' })
+  const code = view.find({ type: 'Code' })!.text
+  assert.ok(code.startsWith('terminal.create') && code.length <= 16384)
+  assert.ok(view.find({ type: 'Text', text: `Shortened for display: the full call is ${call.length} characters. The call that is made is complete.` }))
+  await view.press(button('Run command'))
+  assert.deepEqual(inputs(view, 'tasks.confirm'), [{ token: 'preview-only' }])
+  await clean(view)
+})
+
+const creatingLine = 'Creating the worktree…'
+const slowCreate = async () => { await delay(200); return { created: true as const } }
+
+test('shows a spinner right above the buttons while it creates, without moving them', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': preview(), 'tasks.confirm': slowCreate })
+  await view.press(start('TASK-12'))
+  const before = view.find(button('Create worktree'))!.path
+  const pending = view.press(button('Create worktree'))
+  await delay(30)
+  assert.equal(view.findAll({ type: 'Spinner', label: creatingLine }).length, 1)
+  assert.equal(view.find(button('Create worktree'))!.path, before)
+  const drawn = JSON.stringify(view.tree())
+  assert.ok(drawn.indexOf('"Spinner"') < drawn.indexOf('"Create worktree"'))
+  assert.ok(drawn.indexOf('"Spinner"') > drawn.indexOf('"Collapsible","key"') && drawn.indexOf('"Spinner"') > drawn.indexOf('"Select"'))
+  await pending
+  await delay(100)
+  await view.settled()
+  assert.equal(view.find({ type: 'Spinner' }), null)
+  await clean(view)
+})
+
+test('shows the progress only on the board that started it', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': preview(), 'tasks.confirm': async () => { await delay(800); return { created: true } } })
+  await view.press(start('TASK-12'))
+  // Past the request spacing, so the next board is asked for as soon as it is signalled.
+  await delay(250)
+  const pending = view.press(button('Create worktree'))
+  await delay(30)
+  const other = signal(view, ready({ root: '/demo/api' }))
+  await delay(100)
+  // The other board is on screen, and has a card with the same id.
+  assert.equal(details(view, 'TASK-12'), null)
+  assert.ok(card(view, 'TASK-12'))
+  assert.equal(view.find({ type: 'Spinner' }), null)
+  await Promise.all([pending, other])
+  await clean(view)
+})
+
+test('says why a press does nothing while another task is being created', async () => {
+  const waiting = 'Another task is still being set up. Press again when it has finished.'
+  for (const [id, query] of [['TASK-16', start('TASK-16')], ['TASK-18', button('Worktree only')]] as const) {
+    const view = await draw(ready(), { 'tasks.prepare': preview(), 'tasks.confirm': slowCreate })
+    await view.press(start('TASK-12'))
+    // Worktree only is in an open card, and opening it keeps the other card's creation going.
+    const pending = view.press(button('Create worktree'))
+    await delay(20)
+    const opening = id === 'TASK-18' ? view.press(row(id)) : null
+    await delay(20)
+    const pressed = view.press(query)
+    await delay(20)
+    assert.equal(view.findAll({ type: 'Text', text: waiting }).length, 1, id)
+    assert.ok(card(view, id)!.text.includes(waiting), id)
+    await Promise.all([pending, opening, pressed])
+    await delay(100)
+    await view.settled()
+    assert.equal(view.find({ type: 'Text', text: waiting }), null)
+    assert.equal(inputs(view, 'tasks.prepare').length, 1)
+    await clean(view)
+  }
+})
+
+test('says nothing extra on the card that is being created, which shows its own progress', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': preview(), 'tasks.confirm': slowCreate })
+  await view.press(start('TASK-12'))
+  const pending = view.press(button('Create worktree'))
+  await delay(20)
+  const pressed = view.press(start('TASK-12'))
+  await delay(20)
+  assert.equal(view.find({ type: 'Text', text: /still being set up/ }), null)
+  await Promise.all([pending, pressed])
+  assert.equal(inputs(view, 'tasks.prepare').length, 1)
   await clean(view)
 })
 
@@ -246,19 +361,14 @@ test('drops a preview that arrives after the board changed', async () => {
   await clean(view)
 })
 
-test('disables dispatch under a start command, and start without an agent', async () => {
-  const blocked = await draw(ready({}, { dispatchBlocked: true }))
-  await blocked.press(row('TASK-12'))
-  assert.equal(blocked.find(button('Dispatch'))!.disabled, true)
-  assert.equal(blocked.find(start('TASK-12'))!.disabled, false)
-  assert.match(details(blocked, 'TASK-12')!.text, /Dispatch needs an empty Start command/)
-  await clean(blocked)
-  const none = await draw(ready({}, { agents: [] }))
-  assert.equal(none.find(start('TASK-12'))!.disabled, true)
-  await none.press(row('TASK-12'))
-  assert.equal(none.find(start('TASK-12'))!.disabled, true)
-  assert.match(details(none, 'TASK-12')!.text, /No accepted agents/)
-  await clean(none)
+test('disables Start and Worktree only without an agent', async () => {
+  const view = await draw(ready({}, { agents: [] }))
+  assert.equal(view.find(start('TASK-12'))!.disabled, true)
+  await view.press(row('TASK-12'))
+  assert.equal(view.find(start('TASK-12'))!.disabled, true)
+  assert.equal(view.find(button('Worktree only'))!.disabled, true)
+  assert.match(details(view, 'TASK-12')!.text, /No accepted agents/)
+  await clean(view)
 })
 
 test('searches id, title and label without asking the worker', async () => {
@@ -395,12 +505,12 @@ test('shows a single edit in under a second', async () => {
 test('keeps the action being prepared when the agent changes meanwhile', async () => {
   const view = await draw(ready(), { 'tasks.prepare': async () => { await delay(100); return preview() } })
   await view.press(start('TASK-12'))
-  const first = view.press(button('Dispatch'))
+  const first = view.press(button('Worktree only'))
   await delay(30)
   await Promise.all([first, view.select({ type: 'Select', label: 'Agent' }, 'codex')])
   await delay(400)
   await view.settled()
-  assert.deepEqual(inputs(view, 'tasks.prepare').at(-1), { project: null, id: 'TASK-12', agent: 'codex', action: 'dispatch' })
+  assert.deepEqual(inputs(view, 'tasks.prepare').at(-1), { project: null, id: 'TASK-12', agent: 'codex', action: 'worktree' })
   await clean(view)
 })
 
@@ -423,10 +533,10 @@ test('keeps the confirmation and the agent as they are while it creates', async 
 
 // `plugin check` only reports what it could draw, so a card that stayed closed would pass it.
 const inOpenCard: Record<keyof typeof openCards, RegExp> = {
-  openTask: /Public beta/, otherBranch: /only on another branch/, confirmStart: /Start in a new worktree\?/,
-  confirmDispatch: /Dispatch an agent on this task\?/, existingWorktree: /already has a worktree named task-12/,
-  creating: /Creating the worktree…/, created: /Worktree created/, failed: /already exists/,
-  dispatchBlocked: /Dispatch needs an empty Start command/
+  openTask: /Public beta/, otherBranch: /only on another branch/, confirmStart: /gives the agent the task/,
+  confirmWorktreeOnly: /without the task/, confirmCommand: /Run the Start command\?/, longCommand: /Shortened here/,
+  existingWorktree: /already has a worktree named task-12/, creating: /Create worktree/, waiting: /still being set up/,
+  created: /The agent was given the task/, failed: /already exists/
 }
 
 test('every check scenario for an open task draws its open card', async () => {
@@ -451,19 +561,20 @@ test('says in the card that it is creating or running, until that ends', async (
     const before = view.find(start('TASK-12'))!
     const pending = view.press(button(confirm))
     await delay(30)
-    assert.ok(card(view, 'TASK-12')!.text.includes(line))
+    assert.equal(view.findAll({ type: 'Spinner', label: line }).length, 1)
     assert.equal(view.find(button(confirm))!.disabled, false)
     assert.equal(view.find(start('TASK-12'))!.path, before.path)
     // Closing the card must not hide that something is still running.
     const closing = view.press(row('TASK-12'))
     await delay(30)
     assert.equal(details(view, 'TASK-12'), null)
-    assert.ok(card(view, 'TASK-12')!.text.includes(line), 'gone from the closed card')
-    assert.ok(!card(view, 'TASK-15')!.text.includes(line))
+    const spinners = view.findAll({ type: 'Spinner', label: line })
+    assert.equal(spinners.length, 1, 'gone from the closed card')
+    assert.ok(spinners[0]!.path.startsWith(card(view, 'TASK-12')!.path))
     await Promise.all([pending, closing])
     await delay(200)
     await view.settled()
-    assert.equal(view.find({ type: 'Text', text: line }), null)
+    assert.equal(view.find({ type: 'Spinner' }), null)
     await clean(view)
   }
 })

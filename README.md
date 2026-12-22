@@ -2,9 +2,10 @@
 
 An Orca plugin that shows the [Backlog.md](https://github.com/MrLesk/Backlog.md) **2.x** tasks of the repository you are focused on, in the right sidebar.
 
-- One card per task, grouped by the statuses in your config: the title, then the id, high priority and labels. Press the title to see the milestone, priority, checks and actions. **Start** on a closed card opens it and asks for confirmation at once.
+- One card per task, grouped by the statuses in your config: the title, then the id, high priority and labels. Press the title to see the milestone, priority, checks and actions. **Start** is on every card, open or closed; on a closed one it opens the card and asks for confirmation at once.
 - Search by id, title or label, and filter by milestone, priority, type, label, assignee or readiness.
-- **Start** creates a worktree for the task. **Dispatch** also gives the agent a prompt. Both ask you to confirm the exact call first, and say so when the project already has a worktree for the task.
+- **Start** creates a worktree for the task and gives the agent a prompt about it. **Worktree only**, in the open card, creates the worktree and opens the agent without a prompt. Both ask you to confirm the exact call first, and say so when the project already has a worktree for the task.
+- With a `startCommand`, **Start** runs your command and the prompt is not used. **Worktree only** still creates a plain worktree.
 - **Open** opens the task's Markdown file.
 - A status-bar counter shows how many tasks sit in one status.
 
@@ -62,18 +63,17 @@ The plugin runs as a `trusted-worker`: its code runs in a Node.js process with y
 | `backlogPath` | `""` | Absolute path to the `backlog` executable. Empty detects it. |
 | `counterStatus` | `""` | Status to count. Empty uses the second-to-last configured status. |
 | `showDone` | `false` | Shows tasks in the last configured status. |
-| `startCommand` | `""` | Empty creates an Orca worktree. Otherwise the command runs in a terminal in the project's main workspace. It accepts only `{id}`, `{num}` and `{agent}`. |
-| `dispatchPrompt` | see `orca-plugin.json` | Prompt for the agent, with `{id}`, `{title}` and `{path}`, inserted as JSON strings. |
+| `startCommand` | `""` | Empty makes **Start** create an Orca worktree and give the agent `startPrompt`. Otherwise the command runs in a terminal in the project's main workspace and `startPrompt` is not used. It accepts only `{id}`, `{num}` and `{agent}`. |
+| `startPrompt` | see `orca-plugin.json` | Prompt that **Start** gives the agent, with `{id}`, `{title}` and `{path}`, inserted as JSON strings. |
 | `agents` | `"claude,codex"` | Comma-separated agent ids offered in the confirmation. |
 
 ## Behavior worth knowing
 
 - Tasks that exist only on another branch are listed. Their actions are disabled, because this checkout has no file for them.
-- A dispatched agent works on the board in its own worktree. Its status changes show up there, and reach the checkout you dispatched from when its branch is merged.
-- **Start** and **Dispatch** create the worktree from your project's default base. A task that is not committed there is not in the new worktree.
+- The plugin never changes a task's status; the agent does. Tested with 2.0.5: a status changed in a worktree shows on the original checkout's board within seconds, before any commit or merge, because the CLI also reads other worktrees and branches (`check_active_branches`, on by default). The task file itself changes there only after a merge.
+- **Start** and **Worktree only** create the worktree from your project's default base. A task that is not committed there is not in the new worktree.
 - The panel draws at most 200 cards at once, because Orca draws nothing past 5,000 elements. Section counts, search and filters still cover every task.
 - The panel can read about 2,500 tasks, the last status included. Orca allows 10,000 objects in one message, and a larger board shows an error instead.
-- Dispatch is unavailable while `startCommand` is set.
 - The last configured status counts as done, whatever its name.
 - `config.yml` is read by a small parser that understands flow lists (on one line or several) and block lists, but not YAML anchors, aliases or block scalars.
 - A task whose status differs from a configured one only in case is listed, counted and hidden as that status.

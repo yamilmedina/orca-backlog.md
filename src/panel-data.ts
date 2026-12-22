@@ -24,7 +24,7 @@ export const board: Board = {
 }
 
 export const ready = (over: Partial<Board> = {}, options: Partial<Extract<Snapshot, { state: 'ready' }>['options']> = {}): Snapshot => ({
-  state: 'ready', board: { ...board, ...over }, options: { showDone: false, agents: ['claude', 'codex'], dispatchBlocked: false, ...options }
+  state: 'ready', board: { ...board, ...over }, options: { showDone: false, agents: ['claude', 'codex'], ...options }
 })
 
 export const problems: Record<string, Snapshot> = {
@@ -38,7 +38,7 @@ export const problems: Record<string, Snapshot> = {
   schemaError: { state: 'schema-error', message: 'Unsupported Backlog.md response: schemaVersion 3, expected 2.' }
 }
 
-export const preview = (dispatch = false): ActionPreview => ({
+export const preview = (prompt = false): ActionPreview => ({
   token: 'preview-only', project: 'web-app', target: { kind: 'worktree', name: 'task-12' },
-  call: 'workspace.create\n' + JSON.stringify({ projectId: 'demo', name: 'task-12', agent: 'claude', ...(dispatch ? { prompt: 'Work on Backlog.md task "TASK-12".' } : {}) }, null, 2)
+  call: 'workspace.create\n' + JSON.stringify({ projectId: 'demo', name: 'task-12', agent: 'claude', ...(prompt ? { prompt: 'Work on Backlog.md task "TASK-12".' } : {}) }, null, 2)
 })
