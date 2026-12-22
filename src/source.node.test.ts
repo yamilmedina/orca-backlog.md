@@ -128,3 +128,97 @@ test('a CLI that dies with its folder asks for a restart instead of showing an e
   assert.deepEqual(states.filter(state => state.state === 'cli-error'), [])
   assert.equal(stale(), 1)
 })
+
+const starts = async (root: string) => (await readFile(join(root, 'starts'), 'utf8').catch(() => '')).length
+const kill = async (root: string) => process.kill(Number(await readFile(join(root, 'watch.pid'), 'utf8')), 'SIGKILL')
+const simple = (title: string) => JSON.stringify({ schemaVersion: 2, kind: 'task-list', tasks: [{ id: 'TASK-1', title, status: 'To Do', labels: [] }] })
+const titled = (state: SourceState | undefined, title: string) => state?.state === 'ready' && state.board.tasks[0].title === title
+
+test('reopens a watch that exits while the board is there, however often, as long as lists arrive', async () => {
+  const root = await repo({ 'backlog/config.yml': config, 'list.json': simple('0') })
+  const { latest, states, stale } = await open(root)
+  await until(() => titled(latest(), '0'))
+  for (let round = 1; round <= 5; round++) {
+    const before = await starts(root)
+    await kill(root)
+    await writeFile(join(root, 'list.json'), simple(String(round)))
+    await until(() => titled(latest(), String(round)))
+    assert.equal(await starts(root), before + 1)
+  }
+  assert.ok(states.every(state => state.state === 'ready'))
+  assert.equal(stale(), 0)
+})
+
+test('gives up after three reopenings in a row, and tries again when the config changes back', async () => {
+  const root = await repo({ 'backlog/config.yml': config, 'list.json': simple('0') })
+  const { latest, stale } = await open(root)
+  await until(() => titled(latest(), '0'))
+  await writeFile(join(root, 'backlog/config.yml'), 'statuses: [')
+  await writeFile(join(root, 'fail'), 'broken config')
+  await kill(root)
+  await until(() => latest()?.state === 'cli-error')
+  await delay(1000)
+  assert.equal(await starts(root), 4)
+  assert.equal(stale(), 0)
+  await rm(join(root, 'fail'))
+  await writeFile(join(root, 'backlog/config.yml'), config)
+  await until(() => stale() === 1)
+})
+
+test('does not reopen for an old version or a wrong schema, nor after close', async () => {
+  for (const schemaVersion of [1, 3]) {
+    const root = await repo({ 'backlog/config.yml': config, 'list.json': JSON.stringify({ schemaVersion, kind: 'task-list', tasks: [] }) })
+    const { latest } = await open(root)
+    await until(() => latest()?.state === (schemaVersion === 1 ? 'old-version' : 'schema-error'))
+    await delay(900)
+    assert.equal(await starts(root), 1)
+  }
+  const root = await repo({ 'backlog/config.yml': config, 'list.json': simple('0') })
+  const { latest, source } = await open(root)
+  await until(() => titled(latest(), '0'))
+  await kill(root)
+  await delay(100)
+  await source.close()
+  await delay(900)
+  assert.equal(await starts(root), 1)
+})
+
+test('kills a watch that ignores SIGTERM', async () => {
+  const root = await repo({ 'backlog/config.yml': config, 'list.json': simple('0'), stubborn: '' })
+  const { latest, source } = await open(root)
+  await until(() => titled(latest(), '0'))
+  const pid = Number(await readFile(join(root, 'watch.pid'), 'utf8'))
+  const closing = source.close().then(() => true)
+  const closed = await Promise.race([closing, delay(3000).then(() => false)])
+  if (!closed) process.kill(pid, 'SIGKILL')
+  assert.ok(closed, 'close did not finish')
+  assert.throws(() => process.kill(pid, 0))
+})
+
+test('sees milestone edits, also of a milestones folder made later', async () => {
+  const root = await repo({ 'backlog/config.yml': config, 'list.json': simple('0') })
+  const { latest } = await open(root)
+  await until(() => titled(latest(), '0'))
+  const titles = () => ready(latest()).projects[0].milestones.map(item => item.title).join()
+  await mkdir(join(root, 'backlog/milestones'))
+  await delay(300)
+  const file = join(root, 'backlog/milestones/m-0 - beta.md')
+  await writeFile(file, '---\nid: m-0\ntitle: "Beta"\n---\n')
+  await until(() => titles() === 'Beta')
+  await writeFile(file, '---\nid: m-0\ntitle: "Renamed"\n---\n')
+  await until(() => titles() === 'Renamed')
+})
+
+test('keeps the last good board while the config is half written', async () => {
+  const root = await repo({ 'backlog/config.yml': config, 'list.json': simple('0') })
+  const { latest } = await open(root)
+  await until(() => titled(latest(), '0'))
+  for (const half of ['statuses: ["To Do", ', 'project_name: "Demo"\n']) {
+    await writeFile(join(root, 'backlog/config.yml'), half)
+    await delay(500)
+    assert.deepEqual(ready(latest()).projects[0].statuses, ['To Do', 'In Progress', 'Done'])
+    // Tasks keep coming under it.
+    await writeFile(join(root, 'list.json'), simple(half))
+    await until(() => titled(latest(), half))
+  }
+})

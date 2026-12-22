@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // Stand-in for `backlog task list --json --watch`. It prints the list in `list.json` of its working
 // folder, again after every change, pretty-printed with no newline between objects. A `fail` file
-// makes it exit with that text on stderr.
+// makes it exit with that text on stderr. `starts` counts the runs, and a `stubborn` file makes it
+// ignore SIGTERM.
 const fs = require('node:fs')
 if (process.argv.slice(2).join(' ') !== 'task list --json --watch') process.exit(9)
 fs.writeFileSync('watch.pid', String(process.pid))
+fs.appendFileSync('starts', '.')
 process.on('SIGTERM', () => {
+  if (fs.existsSync('stubborn')) return
   fs.writeFileSync('watch.stopped', 'yes')
   process.exit(0)
 })

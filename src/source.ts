@@ -10,6 +10,10 @@ export type SourceState =
   | { state: 'ready'; board: Board }
   | { state: Problem; message: string }
 
+// A watch that was killed, or met a half-written config, usually works on the next try.
+const REOPEN_LIMIT = 3
+const REOPEN_DELAY_MS = 500
+
 const UNSUPPORTED = 'This board keeps its configuration in backlog.config.yml (a custom folder or root configuration), which is not supported. Boards in backlog/ or .backlog/ work.'
 
 /**
@@ -30,6 +34,8 @@ export async function openSource(root: string, options: {
   let project: Project | undefined
   let startedWith: string | undefined
   let last = ''
+  let reopened = 0
+  let reopening: ReturnType<typeof setTimeout> | undefined
   let queue = Promise.resolve()
   const emit = (state: SourceState) => {
     const next = JSON.stringify(state)
@@ -75,8 +81,38 @@ export async function openSource(root: string, options: {
   const close = async () => {
     closed = true
     closeWatcher()
-    await stopCli?.()
     await queue
+    clearTimeout(reopening)
+    await stopCli?.()
+  }
+
+  async function watchCli(binary: string): Promise<void> {
+    // A change from what the last run started with is the cue to try again after giving up.
+    startedWith = await config()
+    if (closed) return
+    try {
+      stopCli = watchTasks(binary, root, {
+        onTasks: next => then(async () => {
+          reopened = 0
+          tasks = next
+          // Without a config that reads, this throws and says why.
+          project ??= await readProject(root, folder!)
+          await publish()
+        }),
+        onError: error => then(async () => {
+          // Deleting the board folder stops the CLI too. That is a restart, not an error.
+          if ((await locateBoard(root)).stamp !== location.stamp) restart()
+          else if (error instanceof SchemaError) fail(error.state, error.message)
+          else if (reopened < REOPEN_LIMIT) {
+            reopened++
+            reopening = setTimeout(() => then(async () => {
+              await stopCli?.()
+              await watchCli(binary)
+            }), REOPEN_DELAY_MS)
+          } else fail('cli-error', error.message)
+        })
+      })
+    } catch (error) { fail('cli-error', `Could not run Backlog CLI: ${String(error)}`) }
   }
 
   if (location.kind === 'unsupported') emit({ state: 'unsupported-layout', message: UNSUPPORTED })
@@ -88,22 +124,7 @@ export async function openSource(root: string, options: {
     if (!binary) fail('cli-missing', 'Backlog CLI not found. Install Backlog.md 2.x or set backlogPath to its executable.')
     else {
       await reread()
-      try {
-        stopCli = watchTasks(binary, root, {
-          onTasks: next => then(async () => {
-            tasks = next
-            // Without a config that reads, this throws and says why.
-            project ??= await readProject(root, folder!)
-            await publish()
-          }),
-          onError: error => then(async () => {
-            // Deleting the board folder stops the CLI too. That is a restart, not an error.
-            if ((await locateBoard(root)).stamp !== location.stamp) restart()
-            else if (error instanceof SchemaError) fail(error.state, error.message)
-            else fail('cli-error', error.message)
-          })
-        })
-      } catch (error) { fail('cli-error', `Could not run Backlog CLI: ${String(error)}`) }
+      await watchCli(binary)
     }
   }
   return { close }

@@ -146,3 +146,10 @@ test('matches file names the CLI accepts, without taking another id for this one
   }
   await assert.rejects(taskFile(root, 'backlog', 'TASK-7'), /missing or ambiguous/)
 })
+
+test('refuses a task folder that links outside the repository', async () => {
+  const outside = await repo({ 'task-1 - x.md': 'x' })
+  const root = await repo({ 'backlog/config.yml': config })
+  await symlink(outside, join(root, 'backlog/tasks'))
+  await assert.rejects(taskFile(root, 'backlog', 'TASK-1'), /task folder is not inside/)
+})
