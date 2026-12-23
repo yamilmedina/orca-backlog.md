@@ -1,102 +1,128 @@
-# Backlog.md Boards
+<p align="center">
+  <img src="assets/icon.png" width="96" height="96" alt="">
+</p>
 
-An Orca plugin that shows the [Backlog.md](https://github.com/MrLesk/Backlog.md) **2.x** tasks of the repository you are focused on, in the right sidebar.
+<h1 align="center">Backlog.md Boards</h1>
 
-- One card per task, grouped by the statuses in your config: the title, then the id, high priority and labels. Press the title to see the milestone, priority, checks and actions. **Start** is on every card, open or closed; on a closed one it opens the card and asks for confirmation at once.
-- Search by id, title or label, and filter by milestone, priority, type, label, assignee or readiness.
-- **Start** creates a worktree for the task and gives the agent a prompt about it. **Worktree only**, in the open card, creates the worktree and opens the agent without a prompt. Both ask you to confirm the exact call first, and say so when the project already has a worktree for the task.
-- With a `startCommand`, **Start** runs your command and the prompt is not used. **Worktree only** still creates a plain worktree.
-- **Open** opens the task's Markdown file.
-- A status-bar counter shows how many tasks sit in one status.
+<p align="center">
+  See your <a href="https://github.com/MrLesk/Backlog.md">Backlog.md</a> tasks in Orca's sidebar, and start an agent on one in its own worktree.
+</p>
 
-It is not the same plugin as the other Backlog.md plugins for Orca: this one reads 2.x boards only.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/start-a-task-dark.png">
+  <img src="assets/start-a-task-light.png" alt="The panel in three steps: a list of task cards with Start buttons, a confirmation that names the project, worktree and agent, and a message that says the worktree was created and the agent was given the task.">
+</picture>
 
-## Read this before you install: 2.x changes files on first read
+## What you can do
 
-Backlog.md 2.x rewrites parts of a 1.x board **the first time it reads it**, and this plugin reads the board as soon as you focus the repository:
+- **Start a task.** Orca creates a worktree, opens the agent you chose, and gives it the task.
+- **Set up a worktree yourself.** **Worktree only** opens the agent without a prompt, so you write the first message.
+- **Find a task.** Search by id, title, or label. Filter by milestone, priority, type, label, assignee, or readiness.
+- **Read the full task.** **Open** shows the task's Markdown file in Orca's editor.
+- **Follow the work.** When an agent changes a status in its worktree, your main board shows the change before any commit or merge.
+- **Keep count.** The status bar shows how many tasks have one status. You choose the status.
 
-- adds `backlog_data_version` to the board's `config.yml`;
-- rewrites the Backlog.md block in `AGENTS.md` and `CLAUDE.md`;
-- if the board uses 1.x `projects:`, turns each task's `project` into a label.
+Each repository shows its own board. The panel switches when you focus another repository.
 
-Commit your work first, and review the diff.
+## Before you install
 
-## Requirements
+You need:
 
 - Orca 1.4.259 or newer.
-- Backlog.md 2.x, tested with 2.0.5. With a 1.x CLI the panel says that 2.x is needed.
-- A board in `backlog/` or `.backlog/`, with `config.yml` inside it.
+- Backlog.md 2.x. The plugin is tested with 2.0.5.
+- A local repository with its board in `backlog/` or `.backlog/`, and `config.yml` inside that folder.
 
-Not supported: a custom board folder, or configuration in a root `backlog.config.yml` (what `backlog init --backlog-dir <other>` and `--config-location root` write), and remote (SSH) workspaces.
+Remote (SSH) workspaces, custom board folders, and a root `backlog.config.yml` are not supported.
 
-The CLI is looked for in this order: the `backlogPath` setting, `/opt/homebrew/bin/backlog`, `/usr/local/bin/backlog`, `~/.bun/bin/backlog`, `<npm prefix -g>/bin/backlog`, and the path printed by `$SHELL -lc 'command -v backlog'`.
+### If your board comes from Backlog.md 1.x
+
+The plugin has no migration of its own. The Backlog.md 2.x CLI converts a 1.x board the first time it reads it.
+
+> [!WARNING]
+> The plugin runs that CLI when you focus a repository. If you have not converted the board yet, focusing the repository converts it without asking.
+
+Convert the board yourself before you load the plugin:
+
+1. Commit your work.
+2. In the repository, run `backlog task list` with the 2.x CLI.
+3. Review the diff.
+4. Commit the changes.
+
+Expect these changes in the diff:
+
+- `config.yml` has a new `backlog_data_version`.
+- The Backlog.md block in `AGENTS.md` and `CLAUDE.md` is rewritten.
+- If the board used 1.x `projects:`, each task's `project` is now a label.
 
 ## Install
 
-The plugin is not in the community catalog yet. From a clone:
+The plugin is not in Orca's community catalog yet. Load it from a clone:
 
-```sh
-orca plugin inspect . --json
-orca plugin dev load . --json
-```
+1. Clone the repository.
 
-Orca asks for approval before any of the plugin's code runs. Approve only if you agree with the access it lists.
+	```sh
+	git clone https://github.com/yamilmedina/orca-backlog.md.git
+	cd orca-backlog.md
+	```
 
-## Access
+2. Review the access that the plugin asks for.
 
-The plugin runs as a `trusted-worker`: its code runs in a Node.js process with your user account's access to the machine.
+	```sh
+	orca plugin inspect . --json
+	```
 
-| Capability | Why the plugin needs it |
+3. Load the plugin.
+
+	```sh
+	orca plugin dev load . --json
+	```
+
+4. When Orca asks for approval, approve the plugin only if you agree with the access it lists. None of its code runs before that.
+
+The plugin runs with your user account's access to the machine. See [why it needs each capability](docs/reference.md#access).
+
+## Start your first task
+
+1. Focus a repository that has a Backlog.md 2.x board.
+2. Open **Backlog.md** in the right sidebar.
+3. Press **Start** on a task. The card opens and shows the project, the worktree name, and the agent.
+4. Choose an agent.
+5. Press **Create worktree**.
+
+The card says **Worktree created**, and the agent starts in the background. The default prompt tells the agent to move the task to your board's in-progress status. The plugin itself never changes a status.
+
+If the project already has a worktree for the task, the confirmation tells you before you create another one.
+
+## Change the settings
+
+You can change these settings of the plugin in Orca:
+
+| To do this | Set |
 |---|---|
-| `storage:own` | Remembers the search text, filters and chosen agent. |
-| `workspace:read` | Finds the focused workspace and its project, and notices when focus changes. |
-| `settings:own` | Reads its own settings. |
-| `workspace:write` | Opens a task's file in the editor. |
-| `workspace:create` | Creates a worktree for a task, after you confirm. |
-| `agent:launch` | Starts the agent you picked in that worktree. |
-| `terminal:send` | Runs your `startCommand`, if you set one, after you confirm. |
+| Offer other agents | `agents`, for example `claude,codex,gemini` |
+| Change what **Start** tells the agent | `startPrompt` |
+| Run your own command when you press **Start** | `startCommand` |
+| Count a different status in the status bar | `counterStatus` |
+| Show finished tasks | `showDone` |
+| Use a specific Backlog.md executable | `backlogPath` |
 
-## Settings
+The [reference](docs/reference.md) lists the defaults, the placeholders, and the limits.
 
-| Key | Default | Behavior |
-|---|---|---|
-| `backlogPath` | `""` | Absolute path to the `backlog` executable. Empty detects it. |
-| `counterStatus` | `""` | Status to count. Empty uses the second-to-last configured status. |
-| `showDone` | `false` | Shows tasks in the last configured status. |
-| `startCommand` | `""` | Empty makes **Start** create an Orca worktree and give the agent `startPrompt`. Otherwise the command runs in a terminal in the project's main workspace and `startPrompt` is not used. It accepts only `{id}`, `{num}` and `{agent}`. |
-| `startPrompt` | see `orca-plugin.json` | Prompt that **Start** gives the agent, with `{id}`, `{title}` and `{path}`, inserted as JSON strings. |
-| `agents` | `"claude,codex"` | Comma-separated agent ids offered in the confirmation. |
+## If something looks wrong
 
-## Behavior worth knowing
+| You see | Cause |
+|---|---|
+| **Backlog CLI not found** | Backlog.md is not installed, or it is in a folder that the plugin does not search. Set `backlogPath` to the executable. |
+| A message that 2.x is needed | The plugin found a 1.x `backlog`. Install 2.x, or set `backlogPath` to a 2.x executable. |
+| **Start** is disabled on one task | The task exists only on another branch, so this checkout has no file for it. |
+| A task is missing in the new worktree | The task is not committed on your project's default base branch. |
 
-- Tasks that exist only on another branch are listed. Their actions are disabled, because this checkout has no file for them.
-- The plugin never changes a task's status; the agent does. Tested with 2.0.5: a status changed in a worktree shows on the original checkout's board within seconds, before any commit or merge, because the CLI also reads other worktrees and branches (`check_active_branches`, on by default). The task file itself changes there only after a merge.
-- **Start** and **Worktree only** create the worktree from your project's default base. A task that is not committed there is not in the new worktree.
-- The panel draws at most 200 cards at once, because Orca draws nothing past 5,000 elements. Section counts, search and filters still cover every task.
-- The panel can read about 2,500 tasks, the last status included. Orca allows 10,000 objects in one message, and a larger board shows an error instead.
-- The last configured status counts as done, whatever its name.
-- `config.yml` is read by a small parser that understands flow lists (on one line or several) and block lists, but not YAML anchors, aliases or block scalars.
-- A task whose status differs from a configured one only in case is listed, counted and hidden as that status.
-- If the CLI watch stops, it is restarted up to three times. The count starts again only after a watch has stayed up for 10 seconds.
-- The panel reads one board at a time and retries a failed read once before it shows the error.
+## Develop
 
-## Security
+[AGENTS.md](AGENTS.md) describes the source layout and the checks to run before a commit.
 
-Task titles and other task text never reach a command line. The CLI runs with `execFile` and fixed arguments, never `shell: true`. In `startCommand`, `{id}` can only be a validated task id and `{agent}` an accepted agent id. The command itself is yours, so read it in the confirmation. The panel names a task by id, and the worker refuses any id that is not on the board it holds.
+## Credits
 
-## Development
+[ebrgr/backlog-md-orca](https://github.com/ebrgr/backlog-md-orca) inspired this plugin. The CLI discovery, watcher, filters, and actions started from its code. Its copyright notice stays in [LICENSE](LICENSE).
 
-```sh
-orca plugin types .
-npm install
-npm run typecheck
-orca plugin test .
-orca plugin check .
-orca plugin validate .
-```
-
-`orca plugin test` and `check` run this repository's code outside any sandbox. `.npmrc` sets `bin-links=false` because Orca rejects symlinks in a plugin folder. CI has no Orca, so it runs only `npm run test:node`, without the typecheck, whose types Orca generates.
-
-## Credits and license
-
-[MIT](LICENSE). The CLI discovery, watcher, filters and actions come from [ebrgr/backlog-md-orca](https://github.com/ebrgr/backlog-md-orca), and their copyright notice stays in `LICENSE`.
+This project uses the [MIT license](LICENSE).
