@@ -26,22 +26,33 @@ Each repository shows its own board. The panel switches when you focus another r
 
 ## Before you install
 
-> [!WARNING]
-> Backlog.md 2.x changes files the first time it reads a 1.x board. This plugin reads the board when you focus the repository. Commit your work first, then review the diff.
-
-The first read makes these changes:
-
-- It adds `backlog_data_version` to the board's `config.yml`.
-- It rewrites the Backlog.md block in `AGENTS.md` and `CLAUDE.md`.
-- If the board uses 1.x `projects:`, it turns each task's `project` into a label.
-
 You need:
 
 - Orca 1.4.259 or newer.
-- Backlog.md 2.x. The plugin is tested with 2.0.5. It does not read 1.x boards.
+- Backlog.md 2.x. The plugin is tested with 2.0.5.
 - A local repository with its board in `backlog/` or `.backlog/`, and `config.yml` inside that folder.
 
 Remote (SSH) workspaces, custom board folders, and a root `backlog.config.yml` are not supported.
+
+### If your board comes from Backlog.md 1.x
+
+The plugin has no migration of its own. The Backlog.md 2.x CLI converts a 1.x board the first time it reads it.
+
+> [!WARNING]
+> The plugin runs that CLI when you focus a repository. If you have not converted the board yet, focusing the repository converts it without asking.
+
+Convert the board yourself before you load the plugin:
+
+1. Commit your work.
+2. In the repository, run `backlog task list` with the 2.x CLI.
+3. Review the diff.
+4. Commit the changes.
+
+Expect these changes in the diff:
+
+- `config.yml` has a new `backlog_data_version`.
+- The Backlog.md block in `AGENTS.md` and `CLAUDE.md` is rewritten.
+- If the board used 1.x `projects:`, each task's `project` is now a label.
 
 ## Install
 
