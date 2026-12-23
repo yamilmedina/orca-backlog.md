@@ -36,7 +36,7 @@ export function fakeOrca(roots: Record<string, string>) {
   /** Methods this Orca does not have. */
   const missing = new Set<string>()
   const context = () => ({ workspaceId: focus, branch: 'main', displayName: focus, terminals: [] })
-  const results: Record<string, () => unknown> = {
+  const results: Record<string, (params?: unknown) => unknown> = {
     'workspace.readContext': context,
     'workspace.list': () => ({ truncated: false, workspaces: Object.entries(roots).map(([id, path]) => ({ id, path, kind: 'worktree', name: id, branch: 'main', hostId: hosts[id] ?? 'local', projectId: `project-${id}` })) }),
     'project.list': () => ({ truncated: false, projects: Object.entries(roots).map(([id, path]) => ({ id: `project-${id}`, name: id, path, hostId: 'local', kind: 'git' })) })
@@ -50,7 +50,7 @@ export function fakeOrca(roots: Record<string, string>) {
         const act = during.get(method)
         during.delete(method)
         await act?.()
-        return results[method]?.() ?? {}
+        return results[method]?.(params) ?? {}
       }
     },
     settings: {

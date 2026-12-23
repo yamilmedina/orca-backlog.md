@@ -24,9 +24,11 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
   let stopped = false
   let queue = Promise.resolve()
   // A single-use preview binds a confirmation to the exact host call that was shown.
-  let pending: { token: string; input: ActionInput; prepared: Prepared; generation: number; settings: string } | undefined
+  let pending: { token: string; input: ActionInput; prepared: Prepared; generation: number; settings: string; offer: number } | undefined
   // The one place the panel may ask to see. It outlives a focus change, which going there causes.
-  let destination: { token: string; workspaceId: string; terminalId?: string } | undefined
+  let destination: { token: string; workspaceId: string; terminalId?: string; offer: number } | undefined
+  // Counts previews, so that a slow creation cannot take the place of what a newer one offers.
+  let offers = 0
 
   const board = (): Board | undefined => snapshot.state === 'ready' ? snapshot.board : undefined
 
@@ -119,8 +121,8 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
       const key = JSON.stringify(settings)
       const prepared = await prepare(input)
       if (token !== generation || key !== JSON.stringify(settings)) throw new Error('Workspace or settings changed. Prepare the action again.')
-      pending = { token: randomUUID(), input: { ...input }, prepared, generation: token, settings: key }
-      destination = prepared.existingId ? { token: pending.token, workspaceId: prepared.existingId } : undefined
+      pending = { token: randomUUID(), input: { ...input }, prepared, generation: token, settings: key, offer: ++offers }
+      destination = prepared.existingId ? { token: pending.token, workspaceId: prepared.existingId, offer: offers } : undefined
       return { token: pending.token, ...prepared.preview }
     }),
     orca.panels.handle('tasks.confirm', async ({ token }) => {
@@ -137,8 +139,10 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
       }
       const { workspaceId, terminalId } = await orca.host.call('workspace.create', operation.params)
       const agent = terminalId && orca.host.has('terminal.focus')
-      const go = agent ? 'agent' as const : orca.host.has('workspace.open') ? 'worktree' as const : undefined
-      destination = go ? { token, workspaceId, ...(agent ? { terminalId } : {}) } : undefined
+      let go = agent ? 'agent' as const : orca.host.has('workspace.open') ? 'worktree' as const : undefined
+      // Orca stops waiting after about 30 seconds while this carries on, so a newer offer may be here.
+      if (destination && destination.offer > item!.offer) go = undefined
+      else destination = go ? { token, workspaceId, offer: item!.offer, ...(agent ? { terminalId } : {}) } : undefined
       return { created: true as const, ...(go ? { go } : {}) }
     }),
     orca.panels.handle('tasks.go', async ({ token }) => {

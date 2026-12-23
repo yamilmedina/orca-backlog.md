@@ -36,16 +36,18 @@ function command(template: string, id: string, agent: string): string {
 
 type Row = HostMethods['workspace.list']['result']['workspaces'][number]
 
-// Orca adds -2, -3 and so on to a taken name. `task-1` is neither `task-10` nor `task-1.1`.
+// Orca adds -2, -3 and so on to a taken folder name, and keeps the requested name as the display
+// name. So the folder's number counts, and the folder is what tells two of them apart.
+// `task-1` is neither `task-10` nor `task-1.1`.
 // Of several, the one used last; without that, the highest number, which Orca gave out last.
 function existingWorktree(rows: Row[], name: string): { id: string; name: string } | undefined {
   const taken = new RegExp(`^${name.replaceAll('.', '\\.')}(?:-(\\d+))?$`, 'i')
   const found = rows.flatMap(row => {
-    for (const candidate of [row.name, basename(row.path)]) {
-      const match = taken.exec(candidate)
-      if (match) return [{ id: row.id, name: candidate, used: row.status?.lastActivityAt ?? 0, number: Number(match[1] ?? 1) }]
-    }
-    return []
+    const folder = basename(row.path)
+    const inFolder = taken.exec(folder)
+    const match = inFolder ?? taken.exec(row.name)
+    if (!match) return []
+    return [{ id: row.id, name: inFolder ? folder : row.name, used: row.status?.lastActivityAt ?? 0, number: Number(match[1] ?? 1) }]
   })
   return found.sort((a, b) => b.used - a.used || b.number - a.number)[0]
 }
@@ -88,7 +90,9 @@ export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionIn
   requireMethod('workspace.list')
   requireMethod('project.list')
   if ((await host.call('workspace.readContext'))?.workspaceId !== on.workspaceId) throw new Error('Focused workspace changed.')
-  const [listing, projects] = await Promise.all([host.call('workspace.list', custom ? undefined : { includeStatus: true }), host.call('project.list')])
+  // Status only helps to choose between existing worktrees, so creating does not depend on it.
+  const list = () => custom ? host.call('workspace.list') : host.call('workspace.list', { includeStatus: true }).catch(() => host.call('workspace.list'))
+  const [listing, projects] = await Promise.all([list(), host.call('project.list')])
   const workspace = listing.workspaces.find(item => item.id === on.workspaceId)
   if (!workspace?.projectId || listing.truncated) throw new Error('Workspace project is unavailable or the workspace list is incomplete.')
   const { projectId, hostId } = workspace
@@ -113,7 +117,8 @@ export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionIn
     target = { kind: 'worktree', name }
     existing = existingWorktree(listing.workspaces.filter(item => item.projectId === projectId && item.hostId === hostId), name)
   }
-  const canOpen = existing && host.has('workspace.open')
+  // There is nowhere to go when the person is already in that worktree.
+  const canOpen = existing && existing.id !== on.workspaceId && host.has('workspace.open')
   return {
     operation,
     preview: {

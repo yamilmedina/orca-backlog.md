@@ -291,3 +291,104 @@ test('warns about an existing worktree without a button when Orca cannot open it
   const preview = await prepare(run)
   assert.deepEqual([preview.existing, preview.canOpenExisting], ['task-1', undefined])
 })
+
+test('a creation that returns late does not take the place of a newer offer', async () => {
+  const run = await start()
+  answerCreate(run, { workspaceId: 'new', terminalId: 'term-1' })
+  let newer: ActionPreview | undefined
+  // Orca gives up on a slow request while the worker carries on, and the panel prepares again.
+  run.fake.during.set('workspace.create', async () => { worktrees(run, ['task-1']); newer = await prepare(run) })
+  const { token, made } = await create(run)
+  assert.equal(made.go, undefined)
+  await assert.rejects(go(run, token), /no longer offered/)
+  await go(run, newer!.token)
+  assert.deepEqual(moves(run), [['workspace.open', { workspaceId: 'id-task-1' }]])
+})
+
+test('a late creation with nothing newer on offer is still offered', async () => {
+  const run = await start()
+  answerCreate(run, { workspaceId: 'new' })
+  run.fake.during.set('workspace.create', async () => { await prepare(run) })
+  const { token, made } = await create(run)
+  assert.equal(made.go, 'worktree')
+  await go(run, token)
+})
+
+test('the newer of two creations is offered, whichever returns first', async () => {
+  for (const newerReturnsFirst of [true, false]) {
+    const run = await start()
+    const releases: (() => void)[] = []
+    const held = () => new Promise<void>(resolve => releases.push(resolve))
+    const slow = async () => {
+      const preview = await prepare(run)
+      run.fake.during.set('workspace.create', held)
+      const count = releases.length
+      const made = run.fake.request<Made>('tasks.confirm', { token: preview.token })
+      while (releases.length === count) await delay(5)
+      return { token: preview.token, made }
+    }
+    answerCreate(run, { workspaceId: 'new' })
+    const older = await slow()
+    const newer = await slow()
+    for (const index of newerReturnsFirst ? [1, 0] : [0, 1]) {
+      releases[index]!()
+      await [older, newer][index]!.made
+    }
+    await go(run, newer.token)
+    await assert.rejects(go(run, older.token), /no longer offered/)
+    await deactivate()
+  }
+})
+
+// Orca keeps the requested name as the display name and suffixes only the folder.
+const sameName = (run: Run, ...rows: [folder: string, name?: string, lastActivityAt?: number][]) => {
+  const row = (id: string, path: string, name: string) => ({ id, path, kind: 'worktree', name, branch: 'main', hostId: 'local', projectId: 'project-one' })
+  run.fake.answers['workspace.list'] = () => ({ truncated: false, workspaces: [row('one', run.one, 'one'), ...rows.map(([folder, name = 'task-1', lastActivityAt]) => ({
+    ...row(`id-${folder}`, `/trees/${folder}`, name),
+    ...(lastActivityAt === undefined ? {} : { status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt } })
+  }))] })
+}
+
+test('names the folder, so that worktrees with the same display name can be told apart', async () => {
+  const run = await start()
+  for (const [rows, shown, id] of [
+    [[['task-1-2'], ['task-1']], 'task-1-2', 'id-task-1-2'],
+    [[['task-1', 'task-1', 9], ['task-1-2', 'task-1', 5]], 'task-1', 'id-task-1'],
+    [[['task-1'], ['task-1-2'], ['task-1-10']], 'task-1-10', 'id-task-1-10'],
+    // A renamed display name with a matching folder, and a matching name in an unrelated folder.
+    [[['task-1-3', 'Renamed by hand']], 'task-1-3', 'id-task-1-3'],
+    [[['elsewhere', 'task-1']], 'task-1', 'id-elsewhere']
+  ] as const) {
+    sameName(run, ...rows.map(row => [...row] as [string, string?, number?]))
+    const preview = await prepare(run)
+    assert.equal(preview.existing, shown)
+    await go(run, preview.token)
+    assert.deepEqual(moves(run).at(-1), ['workspace.open', { workspaceId: id }])
+  }
+})
+
+test('prepares with the plain list when Orca cannot give the status', async () => {
+  for (const action of ['start', 'worktree']) {
+    const run = await start()
+    worktrees(run, ['task-1'])
+    const plain = run.fake.answers['workspace.list']!
+    run.fake.answers['workspace.list'] = params => {
+      if ((params as { includeStatus?: boolean } | undefined)?.includeStatus) throw new Error('Status is unavailable.')
+      return plain()
+    }
+    const { made } = await create({ ...run }, action)
+    assert.equal(created(run.fake).length, 1)
+    assert.ok(made.created)
+    assert.equal((await prepare(run)).existing, 'task-1')
+    await deactivate()
+  }
+})
+
+test('offers no button to the worktree that is already open', async () => {
+  const run = await start()
+  const row = { id: 'one', path: run.one, kind: 'worktree', name: 'task-1', branch: 'main', hostId: 'local', projectId: 'project-one' }
+  run.fake.answers['workspace.list'] = () => ({ truncated: false, workspaces: [row] })
+  const preview = await prepare(run)
+  assert.deepEqual([preview.existing, preview.canOpenExisting], ['task-1', undefined])
+  await assert.rejects(go(run, preview.token), /no longer offered/)
+})
