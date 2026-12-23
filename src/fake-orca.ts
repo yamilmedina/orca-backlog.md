@@ -1,0 +1,74 @@
+// A small stand-in for the worker's `orca` object. Orca's test kit cannot change settings in a
+// worker or act between two steps of a request; this can.
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { OrcaWorkerApi } from 'orca/worker'
+
+export const cli = fileURLToPath(new URL('./fixtures/backlog.cjs', import.meta.url))
+
+export const listed = (id: string, over: object = {}) => ({ id, title: id, status: 'To Do', labels: [], ...over })
+export const list = (...tasks: object[]) => JSON.stringify({ schemaVersion: 2, kind: 'task-list', tasks })
+
+/** A made-up repository whose list holds TASK-1, with a file for it. */
+export async function fakeRepo(...tasks: object[]): Promise<string> {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'backlog-fake-')))
+  await mkdir(join(root, 'backlog/tasks'), { recursive: true })
+  await writeFile(join(root, 'backlog/config.yml'), 'statuses: ["To Do", "Done"]\n')
+  await writeFile(join(root, 'backlog/tasks/task-1 - a.md'), 'x')
+  await writeFile(join(root, 'list.json'), list(...(tasks.length ? tasks : [listed('TASK-1')])))
+  return root
+}
+
+export function fakeOrca(roots: Record<string, string>) {
+  let focus = Object.keys(roots)[0]
+  let settings: Record<string, unknown> = { backlogPath: cli }
+  const handlers = new Map<string, (input: unknown) => unknown>()
+  let onFocus: ((event: unknown) => unknown) | undefined
+  let onSettings: (() => void) | undefined
+  const calls: { method: string; params: unknown }[] = []
+  const posts: unknown[] = []
+  /** Host of a workspace that is not on this computer. */
+  const hosts: Record<string, string> = {}
+  /** Runs once, inside the next call of its method, before that call is answered. */
+  const during = new Map<string, () => unknown>()
+  const context = () => ({ workspaceId: focus, branch: 'main', displayName: focus, terminals: [] })
+  const results: Record<string, () => unknown> = {
+    'workspace.readContext': context,
+    'workspace.list': () => ({ truncated: false, workspaces: Object.entries(roots).map(([id, path]) => ({ id, path, kind: 'worktree', name: id, branch: 'main', hostId: hosts[id] ?? 'local', projectId: `project-${id}` })) }),
+    'project.list': () => ({ truncated: false, projects: Object.entries(roots).map(([id, path]) => ({ id: `project-${id}`, name: id, path, hostId: 'local', kind: 'git' })) })
+  }
+  const orca = {
+    grantedCapabilities: ['settings:own'],
+    host: {
+      has: () => true,
+      async call(method: string, params?: unknown) {
+        calls.push({ method, params })
+        const act = during.get(method)
+        during.delete(method)
+        await act?.()
+        return results[method]?.() ?? {}
+      }
+    },
+    settings: {
+      get: async () => ({ ...settings }),
+      onDidChange(listener: () => void) { onSettings = listener; return { dispose() {} } }
+    },
+    panels: {
+      handle(name: string, handler: (input: unknown) => unknown) { handlers.set(name, handler); return { dispose() {} } },
+      post(_event: string, payload: unknown) { posts.push(payload) }
+    },
+    events: { on(_event: string, listener: (event: unknown) => unknown) { onFocus = listener; return { dispose() {} } } },
+    log() {}
+  } as unknown as OrcaWorkerApi
+  return {
+    orca, calls, posts, during, hosts,
+    request: async <T>(name: string, input?: unknown) => await handlers.get(name)!(input) as T,
+    /** Moves the focus and tells the worker, without waiting for it to read the board. */
+    focus(id: string) { focus = id; void onFocus?.({ context: context() }) },
+    /** The focus Orca would report, without the event having arrived yet. */
+    moveSilently(id: string) { focus = id },
+    changeSettings(patch: Record<string, unknown>) { settings = { ...settings, ...patch }; onSettings?.() }
+  }
+}

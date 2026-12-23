@@ -1,0 +1,14 @@
+{
+  "name": "orca-backlog.md",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  },
+  "scripts": {
+    "typecheck": "node node_modules/typescript/bin/tsc -p .",
+    "test:node": "node --test \"src/*.node.test.ts\""
+  }
+}
