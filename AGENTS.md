@@ -45,3 +45,7 @@ orca plugin check .
 `orca` may not be on `PATH`; on macOS it is `/Applications/Orca.app/Contents/Resources/bin/orca`.
 `npm run test:node` runs the `*.node.test.ts` files with Node alone, which is what CI does. Those
 files must not import from `orca`.
+
+`orca plugin test` and `orca plugin check` run this repository's code outside any sandbox. `.npmrc`
+sets `bin-links=false` because Orca rejects symlinks in a plugin folder. CI has no Orca, so it skips
+the typecheck, whose types Orca generates.
