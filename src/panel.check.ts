@@ -36,6 +36,9 @@ const commandCall = (command: string): Partial<Shown> => ({
 })
 const creating = () => set(running, { root: board.root, key: '/TASK-12', text: 'Creating the worktree…' })
 
+const made = (to: 'agent' | 'worktree'): Feedback =>
+  ({ key: '/TASK-12', kind: 'done', title: 'Worktree created', text: 'The agent was given the task.', go: { token: 'preview-only', to } })
+
 // Every scenario with an open card. panel.test.tsx renders each and looks inside the card.
 export const openCards = {
   openTask: showing('TASK-12'),
@@ -44,10 +47,11 @@ export const openCards = {
   confirmWorktreeOnly: confirming('worktree'),
   confirmCommand: confirming('start', commandCall('make task ID=TASK-12')),
   longCommand: confirming('start', commandCall(`make task ${'--with-a-long-option '.repeat(100)}`)),
-  existingWorktree: confirming('start', { existing: 'task-12' }),
+  existingWorktree: confirming('start', { existing: 'task-12', canOpenExisting: true }),
   creating: confirming('start', {}, creating),
   waiting: showing('TASK-15', null, { also: () => { creating(); set(waiting, { root: board.root, key: '/TASK-15' }) } }),
-  created: showing('TASK-12', { key: '/TASK-12', kind: 'done', title: 'Worktree created', text: 'The agent was given the task.' }),
+  created: showing('TASK-12', made('agent')),
+  createdWithoutTerminal: showing('TASK-12', made('worktree')),
   failed: showing('TASK-12', { key: '/TASK-12', kind: 'error', title: 'Could not create the worktree', message: 'A worktree named task-12 already exists.' })
 }
 

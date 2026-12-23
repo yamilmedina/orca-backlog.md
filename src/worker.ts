@@ -25,6 +25,8 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
   let queue = Promise.resolve()
   // A single-use preview binds a confirmation to the exact host call that was shown.
   let pending: { token: string; input: ActionInput; prepared: Prepared; generation: number; settings: string } | undefined
+  // The one place the panel may ask to see. It outlives a focus change, which going there causes.
+  let destination: { token: string; workspaceId: string; terminalId?: string } | undefined
 
   const board = (): Board | undefined => snapshot.state === 'ready' ? snapshot.board : undefined
 
@@ -118,6 +120,7 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
       const prepared = await prepare(input)
       if (token !== generation || key !== JSON.stringify(settings)) throw new Error('Workspace or settings changed. Prepare the action again.')
       pending = { token: randomUUID(), input: { ...input }, prepared, generation: token, settings: key }
+      destination = prepared.existingId ? { token: pending.token, workspaceId: prepared.existingId } : undefined
       return { token: pending.token, ...prepared.preview }
     }),
     orca.panels.handle('tasks.confirm', async ({ token }) => {
@@ -128,9 +131,33 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
       const { operation } = await prepare(item!.input)
       if (JSON.stringify(operation) !== JSON.stringify(item!.prepared.operation)) throw new Error('The action changed. Review a new confirmation.')
       if (expired()) throw new Error('Confirmation expired. Prepare the action again.')
-      if (operation.method === 'workspace.create') await orca.host.call('workspace.create', operation.params)
-      else await orca.host.call('terminal.create', operation.params)
-      return { created: true as const }
+      if (operation.method !== 'workspace.create') {
+        await orca.host.call('terminal.create', operation.params)
+        return { created: true as const }
+      }
+      const { workspaceId, terminalId } = await orca.host.call('workspace.create', operation.params)
+      const agent = terminalId && orca.host.has('terminal.focus')
+      const go = agent ? 'agent' as const : orca.host.has('workspace.open') ? 'worktree' as const : undefined
+      destination = go ? { token, workspaceId, ...(agent ? { terminalId } : {}) } : undefined
+      return { created: true as const, ...(go ? { go } : {}) }
+    }),
+    orca.panels.handle('tasks.go', async ({ token }) => {
+      const to = destination?.token === token ? destination : undefined
+      if (!to) throw new Error('That place is no longer offered.')
+      let failure: unknown = 'Orca did not move to the terminal.'
+      if (to.terminalId) {
+        try {
+          if ((await orca.host.call('terminal.focus', { terminalId: to.terminalId })).focused) return { went: true as const }
+        } catch (error) { failure = error }
+      }
+      // A closed terminal still leaves its worktree to show.
+      if (orca.host.has('workspace.open')) {
+        try {
+          await orca.host.call('workspace.open', { workspaceId: to.workspaceId })
+          return { went: true as const }
+        } catch (error) { failure = error }
+      }
+      throw new Error(`It may have been closed or removed. ${failure instanceof Error ? failure.message : String(failure)}`)
     }),
     orca.events.on('workspace.changed', ({ context }) => {
       // Terminal and name changes emit this too: keep the source while the focus is unchanged.

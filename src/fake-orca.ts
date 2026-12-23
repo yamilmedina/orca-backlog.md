@@ -33,6 +33,8 @@ export function fakeOrca(roots: Record<string, string>) {
   const hosts: Record<string, string> = {}
   /** Runs once, inside the next call of its method, before that call is answered. */
   const during = new Map<string, () => unknown>()
+  /** Methods this Orca does not have. */
+  const missing = new Set<string>()
   const context = () => ({ workspaceId: focus, branch: 'main', displayName: focus, terminals: [] })
   const results: Record<string, () => unknown> = {
     'workspace.readContext': context,
@@ -42,7 +44,7 @@ export function fakeOrca(roots: Record<string, string>) {
   const orca = {
     grantedCapabilities: ['settings:own'],
     host: {
-      has: () => true,
+      has: (method: string) => !missing.has(method),
       async call(method: string, params?: unknown) {
         calls.push({ method, params })
         const act = during.get(method)
@@ -63,7 +65,9 @@ export function fakeOrca(roots: Record<string, string>) {
     log() {}
   } as unknown as OrcaWorkerApi
   return {
-    orca, calls, posts, during, hosts,
+    orca, calls, posts, during, hosts, missing,
+    /** What each method answers. A test may replace one, or make it throw. */
+    answers: results,
     request: async <T>(name: string, input?: unknown) => await handlers.get(name)!(input) as T,
     /** Moves the focus and tells the worker, without waiting for it to read the board. */
     focus(id: string) { focus = id; void onFocus?.({ context: context() }) },

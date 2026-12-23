@@ -34,10 +34,20 @@ function command(template: string, id: string, agent: string): string {
   })
 }
 
+type Row = HostMethods['workspace.list']['result']['workspaces'][number]
+
 // Orca adds -2, -3 and so on to a taken name. `task-1` is neither `task-10` nor `task-1.1`.
-function existingWorktree(rows: { name: string; path: string }[], name: string): string | undefined {
-  const taken = new RegExp(`^${name.replaceAll('.', '\\.')}(-\\d+)?$`, 'i')
-  return rows.flatMap(row => [row.name, basename(row.path)]).find(candidate => taken.test(candidate))
+// Of several, the one used last; without that, the highest number, which Orca gave out last.
+function existingWorktree(rows: Row[], name: string): { id: string; name: string } | undefined {
+  const taken = new RegExp(`^${name.replaceAll('.', '\\.')}(?:-(\\d+))?$`, 'i')
+  const found = rows.flatMap(row => {
+    for (const candidate of [row.name, basename(row.path)]) {
+      const match = taken.exec(candidate)
+      if (match) return [{ id: row.id, name: candidate, used: row.status?.lastActivityAt ?? 0, number: Number(match[1] ?? 1) }]
+    }
+    return []
+  })
+  return found.sort((a, b) => b.used - a.used || b.number - a.number)[0]
 }
 
 async function startPrompt(template: string, root: string, task: Task): Promise<string> {
@@ -53,7 +63,12 @@ type Operation =
   | { method: 'workspace.create'; params: HostMethods['workspace.create']['params'] }
   | { method: 'terminal.create'; params: HostMethods['terminal.create']['params'] }
 
-export type Prepared = { operation: Operation; preview: Omit<ActionPreview, 'token'> }
+export type Prepared = {
+  operation: Operation
+  preview: Omit<ActionPreview, 'token'>
+  /** The workspace id of the worktree the preview warns about. It stays in the worker. */
+  existingId?: string
+}
 
 /** The exact Orca call a confirmation would make. Creates nothing. */
 export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionInput, on: {
@@ -73,7 +88,7 @@ export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionIn
   requireMethod('workspace.list')
   requireMethod('project.list')
   if ((await host.call('workspace.readContext'))?.workspaceId !== on.workspaceId) throw new Error('Focused workspace changed.')
-  const [listing, projects] = await Promise.all([host.call('workspace.list'), host.call('project.list')])
+  const [listing, projects] = await Promise.all([host.call('workspace.list', custom ? undefined : { includeStatus: true }), host.call('project.list')])
   const workspace = listing.workspaces.find(item => item.id === on.workspaceId)
   if (!workspace?.projectId || listing.truncated) throw new Error('Workspace project is unavailable or the workspace list is incomplete.')
   const { projectId, hostId } = workspace
@@ -82,7 +97,7 @@ export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionIn
 
   let operation: Operation
   let target: ActionPreview['target']
-  let existing: string | undefined
+  let existing: ReturnType<typeof existingWorktree>
   if (custom) {
     requireMethod('terminal.create')
     const main = listing.workspaces.filter(item => item.projectId === projectId && item.hostId === hostId && item.path === project.path)
@@ -98,5 +113,13 @@ export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionIn
     target = { kind: 'worktree', name }
     existing = existingWorktree(listing.workspaces.filter(item => item.projectId === projectId && item.hostId === hostId), name)
   }
-  return { operation, preview: { project: project.name, target, ...(existing ? { existing } : {}), call: `${operation.method}\n${JSON.stringify(operation.params, null, 2)}` } }
+  const canOpen = existing && host.has('workspace.open')
+  return {
+    operation,
+    preview: {
+      project: project.name, target, call: `${operation.method}\n${JSON.stringify(operation.params, null, 2)}`,
+      ...(existing ? { existing: existing.name } : {}), ...(canOpen ? { canOpenExisting: true as const } : {})
+    },
+    ...(canOpen ? { existingId: existing!.id } : {})
+  }
 }

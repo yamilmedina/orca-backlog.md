@@ -57,6 +57,8 @@ export type ActionPreview = {
   target: { kind: 'worktree'; name: string } | { kind: 'command'; command: string }
   /** A worktree this project already has for the task, if any. It warns and blocks nothing. */
   existing?: string
+  /** The preview's token can be given to `tasks.go` to show that worktree. */
+  canOpenExisting?: true
   /** The exact Orca call that Confirm makes. */
   call: string
 }
@@ -66,7 +68,10 @@ declare module 'orca' {
     'tasks.get': { output: Snapshot }
     'tasks.open': { input: TaskRef; output: { opened: true } }
     'tasks.prepare': { input: ActionInput; output: ActionPreview }
-    'tasks.confirm': { input: { token: string }; output: { created: true } }
+    /** `go` says what `tasks.go` shows for this token. It is absent when there is nothing to offer. */
+    'tasks.confirm': { input: { token: string }; output: { created: true; go?: 'agent' | 'worktree' } }
+    /** A token, never an id: the worker goes only where it created or found something. */
+    'tasks.go': { input: { token: string }; output: { went: true } }
   }
   interface PluginPanelEvents {
     /** A signal only: ask `tasks.get` for the data. */
