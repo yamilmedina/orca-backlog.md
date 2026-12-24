@@ -535,8 +535,8 @@ test('keeps the confirmation and the agent as they are while it creates', async 
 const inOpenCard: Record<keyof typeof openCards, RegExp> = {
   openTask: /Public beta/, otherBranch: /only on another branch/, confirmStart: /gives the agent the task/,
   confirmWorktreeOnly: /without the task/, confirmCommand: /Run the Start command\?/, longCommand: /Shortened here/,
-  existingWorktree: /already has a worktree named task-12/, creating: /Create worktree/, waiting: /still being set up/,
-  created: /The agent was given the task/, failed: /already exists/
+  existingWorktree: /already has a worktree named task-12.*Go to worktree/, creating: /Create worktree/, waiting: /still being set up/,
+  created: /The agent was given the task.*Go to agent/, createdWithoutTerminal: /Go to worktree/, failed: /already exists/
 }
 
 test('every check scenario for an open task draws its open card', async () => {
@@ -616,3 +616,119 @@ for (const [name, snapshot] of Object.entries(problems)) {
     await clean(view)
   })
 }
+
+const inside = (view: View, callout: object, text: string) => {
+  const box = view.find({ type: 'Callout', ...callout })!
+  return view.findAll(button(text)).filter(item => item.path.startsWith(box.path))
+}
+const done = { label: 'Worktree created' }
+const warning = { text: /already has a worktree named task-12\. This creates another\./ }
+const existing = { ...preview(true), existing: 'task-12', canOpenExisting: true as const }
+const failures = (view: View) => view.findAll({ type: 'Callout' }).filter(item => item.props.tone === 'danger').map(item => item.text)
+
+async function created(go: 'agent' | 'worktree' | undefined, requests: MockRequests = {}) {
+  const view = await draw(ready(), { 'tasks.prepare': preview(true), 'tasks.confirm': { created: true, ...(go ? { go } : {}) }, 'tasks.go': { went: true }, ...requests })
+  await view.press(start('TASK-12'))
+  await view.press(button('Create worktree'))
+  return view
+}
+
+test('offers to go to the agent or the worktree it created, inside the message', async () => {
+  for (const [go, text] of [['agent', 'Go to agent'], ['worktree', 'Go to worktree']] as const) {
+    const view = await created(go)
+    const [offered, ...more] = inside(view, done, text)
+    assert.deepEqual([more.length, offered!.props.size, offered!.props.variant, offered!.disabled], [0, 'sm', 'outline', false])
+    // Nothing switches by itself.
+    assert.deepEqual(inputs(view, 'tasks.go'), [])
+    await view.press(button(text))
+    await view.press(button(text))
+    assert.deepEqual(inputs(view, 'tasks.go'), [{ token: 'preview-only' }, { token: 'preview-only' }])
+    assert.deepEqual(failures(view), [])
+    await clean(view)
+  }
+})
+
+test('offers no button when the worker offers nowhere to go', async () => {
+  const view = await created(undefined)
+  assert.equal(view.findAll({ type: 'Button', text: /^Go to/ }).length, 0)
+  await clean(view)
+})
+
+test('says in the card why it could not go, and keeps the button', async () => {
+  for (const [go, text, what] of [['agent', 'Go to agent', 'agent'], ['worktree', 'Go to worktree', 'worktree']] as const) {
+    let fails = true
+    const view = await created(go, { 'tasks.go': () => { if (fails) throw hostError('action_failed', 'The worktree may have been removed.'); return { went: true as const } } })
+    await view.press(button(text))
+    assert.deepEqual(failures(view), [`Could not go to the ${what} The worktree may have been removed.`])
+    assert.equal(inside(view, done, text).length, 1)
+    fails = false
+    await view.press(button(text))
+    assert.deepEqual(failures(view), [])
+    await clean(view)
+  }
+})
+
+test('goes to the existing worktree from the warning, closing the confirmation and creating nothing', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': existing, 'tasks.go': { went: true } })
+  await view.press(start('TASK-12'))
+  assert.equal(inside(view, warning, 'Go to worktree').length, 1)
+  await view.press(button('Go to worktree'))
+  assert.deepEqual(inputs(view, 'tasks.go'), [{ token: 'preview-only' }])
+  assert.deepEqual(inputs(view, 'tasks.confirm'), [])
+  assert.equal(view.find(button('Create worktree')), null)
+  assert.ok(details(view, 'TASK-12'))
+  assert.deepEqual(failures(view), [])
+  await clean(view)
+})
+
+test('says in the card why it could not go to the existing worktree', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': existing, 'tasks.go': () => { throw hostError('action_failed', 'Gone.') } })
+  await view.press(start('TASK-12'))
+  await view.press(button('Go to worktree'))
+  assert.deepEqual(failures(view), ['Could not go to the worktree Gone.'])
+  await clean(view)
+})
+
+test('warns without a button when the worktree cannot be opened', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': { ...preview(true), existing: 'task-12' } })
+  await view.press(start('TASK-12'))
+  assert.ok(view.find({ type: 'Callout', ...warning }))
+  assert.equal(view.find(button('Go to worktree')), null)
+  await clean(view)
+})
+
+test('does not leave a confirmation that is being created', async () => {
+  const view = await draw(ready(), { 'tasks.prepare': existing, 'tasks.confirm': async () => { await delay(200); return { created: true } } })
+  await view.press(start('TASK-12'))
+  const creating = view.press(button('Create worktree'))
+  await delay(30)
+  await Promise.all([creating, view.press(button('Go to worktree'))])
+  await delay(300)
+  await view.settled()
+  assert.deepEqual(inputs(view, 'tasks.go'), [])
+  assert.ok(view.find({ type: 'Callout', ...done }))
+  await clean(view)
+})
+
+// Going there moves the focus, so another board arrives while the request is still open.
+test('shows no error and stays usable when the board changes during the request', async () => {
+  for (const fails of [false, true]) {
+    const view = await created('agent', { 'tasks.go': async () => {
+      await delay(500)
+      if (fails) throw hostError('action_failed', 'Too late.')
+      return { went: true }
+    } })
+    const going = view.press(button('Go to agent'))
+    await delay(30)
+    await publish(view, ready({ root: '/demo/web-app-task-12' }))
+    await going
+    await delay(500)
+    await view.settled()
+    await view.press(row('TASK-12'))
+    assert.deepEqual(failures(view), [])
+    assert.equal(view.find(button('Go to agent')), null)
+    await view.press(start('TASK-12'))
+    assert.ok(view.find(button('Create worktree')))
+    await clean(view)
+  }
+})

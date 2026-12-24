@@ -26,6 +26,8 @@ Each repository shows its own board. The panel switches when you focus another r
 
 ## Before you install
 
+This is not the same plugin as the other Backlog.md plugins for Orca. This one reads 2.x boards only.
+
 You need:
 
 - Orca 1.4.259 or newer.
@@ -91,7 +93,9 @@ The plugin runs with your user account's access to the machine. See [why it need
 
 The card says **Worktree created**, and the agent starts in the background. The default prompt tells the agent to move the task to your board's in-progress status. The plugin itself never changes a status.
 
-If the project already has a worktree for the task, the confirmation tells you before you create another one.
+Press **Go to agent** in that message to switch to the new agent. Nothing switches by itself, so you stay on the board until you press it.
+
+If the project already has a worktree for the task, the confirmation tells you before you create another one. Press **Go to worktree** there to open it instead. That creates nothing.
 
 ## Change the settings
 

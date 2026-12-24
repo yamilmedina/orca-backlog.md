@@ -15,10 +15,10 @@ export const opened = atom<string | null>(null)
 export type Feedback = { key: string } & (
   | { kind: 'confirm'; input: ActionInput; preview: ActionPreview }
   | { kind: 'error'; title: string; message: string }
-  | { kind: 'done'; title: string; text: string })
+  | { kind: 'done'; title: string; text: string; go?: { token: string; to: 'agent' | 'worktree' } })
 export const feedback = atom<Feedback | null>(null)
 // Separate, so opening a task to read it keeps a confirmation that is waiting.
-const openError = atom<{ key: string; message: string } | null>(null)
+const openError = atom<{ key: string; title: string; message: string } | null>(null)
 // Checked by the handlers, not shown as `disabled`: disabling a focused control drops its focus.
 const busy = atom(false)
 // The confirmed call that has not ended. Orca can take a while, so the card says so.
@@ -103,12 +103,16 @@ export function setup(ctx: PanelContext): void {
   void refresh()
 }
 
-async function openTask(task: Task): Promise<void> {
+// Opening or going somewhere. An error that arrives after another board did is not about this one.
+async function visit(key: string, title: string, request: () => Promise<unknown>): Promise<void> {
   const root = rootOf(read(snapshot))
   set(openError, null)
-  try { await plugin.request('tasks.open', { project: task.project, id: task.id }) }
-  catch (error) { if (rootOf(read(snapshot)) === root) set(openError, { key: keyOf(task), message: message(error) }) }
+  try { await request() }
+  catch (error) { if (rootOf(read(snapshot)) === root) set(openError, { key, title, message: message(error) }) }
 }
+
+const openTask = (task: Task) => visit(keyOf(task), 'Could not open the task', () => plugin.request('tasks.open', { project: task.project, id: task.id }))
+const goTo = (key: string, token: string, to: 'agent' | 'worktree') => visit(key, `Could not go to the ${to}`, () => plugin.request('tasks.go', { token }))
 
 async function prepare(input: ActionInput): Promise<void> {
   if (read(busy)) return
@@ -145,14 +149,19 @@ async function confirm(input: ActionInput, preview: ActionPreview): Promise<void
   set(busy, true)
   set(running, { root, key, text: worktree ? 'Creating the worktree…' : 'Running the command…' })
   try {
-    await plugin.request('tasks.confirm', { token: preview.token })
+    const { go } = await plugin.request('tasks.confirm', { token: preview.token })
     if (rootOf(read(snapshot)) === root) set(feedback, {
-      key, kind: 'done', title: worktree ? 'Worktree created' : 'Command started',
+      key, kind: 'done', ...(go ? { go: { token: preview.token, to: go } } : {}), title: worktree ? 'Worktree created' : 'Command started',
       text: !worktree ? 'It runs in a terminal of the main workspace.' : input.action === 'start' ? 'The agent was given the task.' : "The task's status was not changed."
     })
   } catch (error) {
     if (rootOf(read(snapshot)) === root) set(feedback, { key, kind: 'error', title: worktree ? 'Could not create the worktree' : 'Could not run the command', message: message(error) })
   } finally { set(busy, false); set(running, null); set(waiting, null) }
+}
+
+function GoButton({ to, onPress }: { to: 'agent' | 'worktree'; onPress: () => unknown }) {
+  // The Row keeps the button its own width, under the callout's text.
+  return <Row><Button variant="outline" size="sm" onPress={onPress}>{`Go to ${to}`}</Button></Row>
 }
 
 function Confirmation({ value, agents }: { value: Extract<Feedback, { kind: 'confirm' }>; agents: string[] }) {
@@ -163,13 +172,22 @@ function Confirmation({ value, agents }: { value: Extract<Feedback, { kind: 'con
     : input.action === 'start' ? ['Start this task?', 'Creates a worktree and gives the agent the task.']
       : ['Create a worktree only?', 'Creates a worktree and opens the agent without the task.']
   const command = target.kind === 'command' ? target.command : ''
+  // Leaving drops the confirmation. Not while it is being created.
+  const goToExisting = () => {
+    if (read(busy)) return
+    set(feedback, null)
+    return goTo(value.key, preview.token, 'worktree')
+  }
   return <Stack gap="sm">
     <Text weight="semibold">{title}</Text>
     <Text size="xs">{effect}</Text>
     <KeyValue items={[{ label: 'Project', value: preview.project },
       target.kind === 'worktree' ? { label: 'Worktree', value: target.name } : { label: 'Command', value: shorten(command, MAX_VALUE), code: true }]} />
     {command.length > MAX_VALUE ? <Text muted size="xs">{`Shortened here: the command is ${command.length} characters. Details shows the call.`}</Text> : null}
-    {preview.existing ? <Callout tone="warning">{`This project already has a worktree named ${preview.existing}. This creates another.`}</Callout> : null}
+    {preview.existing ? <Callout tone="warning">
+      <Text>{`This project already has a worktree named ${preview.existing}. This creates another.`}</Text>
+      {preview.canOpenExisting ? <GoButton to="worktree" onPress={goToExisting} /> : null}
+    </Callout> : null}
     {/* A confirmation is only valid for the call it showed, so another agent needs a new one. */}
     <Select label="Agent" value={input.agent} options={agents.map(agent => ({ value: agent, label: agent }))}
       onChange={agent => chooseAgent(input, agent)} />
@@ -208,10 +226,13 @@ function TaskDetails({ task, board, options }: { task: Task; board: Board; optio
       <Button variant="ghost" size="sm" disabled={task.onOtherBranch} onPress={() => openTask(task)}>Open</Button>
     </Row>
     {!agent ? <Text muted size="xs">No accepted agents in the Agents setting.</Text> : null}
-    {failedOpen ? <Callout tone="danger" title="Could not open the task">{failedOpen.message}</Callout> : null}
+    {failedOpen ? <Callout tone="danger" title={failedOpen.title}>{failedOpen.message}</Callout> : null}
     {result?.kind === 'confirm' ? <Confirmation value={result} agents={options.agents} /> : null}
     {result?.kind === 'error' ? <Callout tone="danger" title={result.title}>{result.message}</Callout> : null}
-    {result?.kind === 'done' ? <Callout tone="success" title={result.title}>{result.text}</Callout> : null}
+    {result?.kind === 'done' ? <Callout tone="success" title={result.title}>
+      <Text>{result.text}</Text>
+      {result.go ? <GoButton to={result.go.to} onPress={() => goTo(key, result.go!.token, result.go!.to)} /> : null}
+    </Callout> : null}
   </Stack>
 }
 

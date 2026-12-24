@@ -141,3 +141,254 @@ test('restarts the CLI when backlogPath changes', async () => {
   await run.readyOn(run.one)
   assert.equal(await readFile(join(run.one, 'starts'), 'utf8'), '..')
 })
+
+type Run = Awaited<ReturnType<typeof start>>
+type Made = { created: true; go?: 'agent' | 'worktree' }
+const answerCreate = (run: Run, result: object) => { run.fake.answers['workspace.create'] = () => result }
+async function create(run: Run, action = 'start') {
+  const preview = await run.fake.request<ActionPreview>('tasks.prepare', { ...startTask, action })
+  const made = await run.fake.request<Made>('tasks.confirm', { token: preview.token })
+  return { token: preview.token, made }
+}
+const go = (run: Run, token: string) => run.fake.request('tasks.go', { token })
+const NAVIGATION = ['terminal.focus', 'workspace.open']
+const moves = (run: Run) => run.fake.calls.filter(call => NAVIGATION.includes(call.method)).map(call => [call.method, call.params])
+const fail = (message: string) => () => { throw new Error(message) }
+
+test('goes to the agent it started, only when asked and as often as asked', async () => {
+  for (const action of ['start', 'worktree']) {
+    const run = await start()
+    answerCreate(run, { workspaceId: 'new', terminalId: 'term-1' })
+    run.fake.answers['terminal.focus'] = () => ({ focused: true })
+    const { token, made } = await create(run, action)
+    assert.equal(made.go, 'agent')
+    // Nothing switches by itself.
+    assert.ok(!('open' in (created(run.fake)[0]!.params as object)))
+    assert.deepEqual(moves(run), [])
+    await go(run, token)
+    await go(run, token)
+    assert.deepEqual(moves(run), [['terminal.focus', { terminalId: 'term-1' }], ['terminal.focus', { terminalId: 'term-1' }]])
+    await deactivate()
+  }
+})
+
+test('goes to the worktree when the create names no terminal', async () => {
+  const run = await start()
+  answerCreate(run, { workspaceId: 'new' })
+  const { token, made } = await create(run)
+  assert.equal(made.go, 'worktree')
+  await go(run, token)
+  assert.deepEqual(moves(run), [['workspace.open', { workspaceId: 'new' }]])
+})
+
+test('shows the worktree when the terminal cannot be focused', async () => {
+  for (const focus of [() => ({ focused: false }), fail('No terminal with that id.')]) {
+    const run = await start()
+    answerCreate(run, { workspaceId: 'new', terminalId: 'term-1' })
+    run.fake.answers['terminal.focus'] = focus
+    const { token } = await create(run)
+    await go(run, token)
+    assert.deepEqual(moves(run).map(([method]) => method), NAVIGATION)
+    await deactivate()
+  }
+})
+
+test('says so when neither the terminal nor the worktree can be shown', async () => {
+  const run = await start()
+  answerCreate(run, { workspaceId: 'new', terminalId: 'term-1' })
+  run.fake.answers['terminal.focus'] = fail('No terminal with that id.')
+  run.fake.answers['workspace.open'] = fail('No workspace with that id.')
+  const { token } = await create(run)
+  await assert.rejects(go(run, token), /closed or removed.*No workspace with that id/)
+})
+
+test('goes only where it created or found something itself', async () => {
+  const run = await start()
+  answerCreate(run, { workspaceId: 'new', terminalId: 'term-1' })
+  const plain = await prepare(run)
+  for (const input of [{ token: plain.token }, { token: 'made-up' }, { workspaceId: 'two' }, { terminalId: 'other' }]) {
+    await assert.rejects(run.fake.request('tasks.go', input), /no longer offered/)
+  }
+  assert.deepEqual(moves(run), [])
+  // Also while the worker holds somewhere to go.
+  await create(run)
+  for (const input of [{ token: 'made-up' }, { workspaceId: 'two' }]) await assert.rejects(run.fake.request('tasks.go', input), /no longer offered/)
+  assert.deepEqual(moves(run), [])
+})
+
+test('offers only what this Orca can do, and creates either way', async () => {
+  for (const [missing, offered] of [[['terminal.focus'], 'worktree'], [['workspace.open'], 'agent'], [NAVIGATION, undefined]] as const) {
+    const run = await start()
+    for (const method of missing) run.fake.missing.add(method)
+    answerCreate(run, { workspaceId: 'new', terminalId: 'term-1' })
+    const { made } = await create(run)
+    assert.equal(made.go, offered)
+    assert.equal(created(run.fake).length, 1)
+    await deactivate()
+  }
+})
+
+test('keeps going when the focus change it causes arrives during the call', async () => {
+  const run = await start()
+  answerCreate(run, { workspaceId: 'two' })
+  const { token } = await create(run)
+  run.fake.during.set('workspace.open', async () => { run.fake.focus('two'); await run.readyOn(run.two) })
+  assert.deepEqual(await go(run, token), { went: true })
+  // A press that lands after the focus moved, before the panel redrew, works too.
+  assert.deepEqual(await go(run, token), { went: true })
+})
+
+test('gives no button for a custom Start command', async () => {
+  const run = await start()
+  run.fake.changeSettings({ startCommand: 'make {id}' })
+  await delay(50)
+  run.fake.answers['terminal.create'] = () => ({ terminalId: 'term-1' })
+  const { token, made } = await create(run)
+  assert.equal(made.go, undefined)
+  await assert.rejects(go(run, token), /no longer offered/)
+})
+
+// The focused workspace, then other worktrees of its project.
+const worktrees = (run: Run, ...others: [name: string, lastActivityAt?: number | null][]) => {
+  const row = (id: string, path: string, name: string) => ({ id, path, kind: 'worktree', name, branch: 'main', hostId: 'local', projectId: 'project-one' })
+  run.fake.answers['workspace.list'] = () => ({ truncated: false, workspaces: [row('one', run.one, 'one'), ...others.map(([name, lastActivityAt]) => ({
+    ...row(`id-${name}`, `/trees/${name}`, name),
+    ...(lastActivityAt === undefined ? {} : { status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt } })
+  }))] })
+}
+
+test('goes to an existing worktree without creating anything', async () => {
+  const run = await start()
+  worktrees(run, ['task-1'])
+  const preview = await prepare(run)
+  assert.deepEqual([preview.existing, preview.canOpenExisting], ['task-1', true])
+  await go(run, preview.token)
+  assert.deepEqual(moves(run), [['workspace.open', { workspaceId: 'id-task-1' }]])
+  assert.deepEqual(created(run.fake), [])
+})
+
+test('of several existing worktrees, offers the one used last, else the highest number', async () => {
+  const run = await start()
+  for (const [rows, best] of [
+    [[['task-1', 50], ['task-1-2', 90], ['task-1-3', 70]], 'task-1-2'],
+    [[['task-1-10', null], ['task-1-9'], ['task-1-2', 1]], 'task-1-2'],
+    [[['task-1-9'], ['task-1-10', null], ['task-1']], 'task-1-10']
+  ] as const) {
+    worktrees(run, ...rows.map(row => [...row] as [string, number?]))
+    const preview = await prepare(run)
+    assert.equal(preview.existing, best)
+    await go(run, preview.token)
+    assert.deepEqual(moves(run).at(-1), ['workspace.open', { workspaceId: `id-${best}` }])
+  }
+  // The activity comes only when asked for.
+  assert.ok(run.fake.calls.some(call => call.method === 'workspace.list' && (call.params as { includeStatus?: boolean } | undefined)?.includeStatus))
+})
+
+test('warns about an existing worktree without a button when Orca cannot open it', async () => {
+  const run = await start()
+  run.fake.missing.add('workspace.open')
+  worktrees(run, ['task-1'])
+  const preview = await prepare(run)
+  assert.deepEqual([preview.existing, preview.canOpenExisting], ['task-1', undefined])
+})
+
+test('a creation that returns late does not take the place of a newer offer', async () => {
+  const run = await start()
+  answerCreate(run, { workspaceId: 'new', terminalId: 'term-1' })
+  let newer: ActionPreview | undefined
+  // Orca gives up on a slow request while the worker carries on, and the panel prepares again.
+  run.fake.during.set('workspace.create', async () => { worktrees(run, ['task-1']); newer = await prepare(run) })
+  const { token, made } = await create(run)
+  assert.equal(made.go, undefined)
+  await assert.rejects(go(run, token), /no longer offered/)
+  await go(run, newer!.token)
+  assert.deepEqual(moves(run), [['workspace.open', { workspaceId: 'id-task-1' }]])
+})
+
+test('a late creation with nothing newer on offer is still offered', async () => {
+  const run = await start()
+  answerCreate(run, { workspaceId: 'new' })
+  run.fake.during.set('workspace.create', async () => { await prepare(run) })
+  const { token, made } = await create(run)
+  assert.equal(made.go, 'worktree')
+  await go(run, token)
+})
+
+test('the newer of two creations is offered, whichever returns first', async () => {
+  for (const newerReturnsFirst of [true, false]) {
+    const run = await start()
+    const releases: (() => void)[] = []
+    const held = () => new Promise<void>(resolve => releases.push(resolve))
+    const slow = async () => {
+      const preview = await prepare(run)
+      run.fake.during.set('workspace.create', held)
+      const count = releases.length
+      const made = run.fake.request<Made>('tasks.confirm', { token: preview.token })
+      while (releases.length === count) await delay(5)
+      return { token: preview.token, made }
+    }
+    answerCreate(run, { workspaceId: 'new' })
+    const older = await slow()
+    const newer = await slow()
+    for (const index of newerReturnsFirst ? [1, 0] : [0, 1]) {
+      releases[index]!()
+      await [older, newer][index]!.made
+    }
+    await go(run, newer.token)
+    await assert.rejects(go(run, older.token), /no longer offered/)
+    await deactivate()
+  }
+})
+
+// Orca keeps the requested name as the display name and suffixes only the folder.
+const sameName = (run: Run, ...rows: [folder: string, name?: string, lastActivityAt?: number][]) => {
+  const row = (id: string, path: string, name: string) => ({ id, path, kind: 'worktree', name, branch: 'main', hostId: 'local', projectId: 'project-one' })
+  run.fake.answers['workspace.list'] = () => ({ truncated: false, workspaces: [row('one', run.one, 'one'), ...rows.map(([folder, name = 'task-1', lastActivityAt]) => ({
+    ...row(`id-${folder}`, `/trees/${folder}`, name),
+    ...(lastActivityAt === undefined ? {} : { status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt } })
+  }))] })
+}
+
+test('names the folder, so that worktrees with the same display name can be told apart', async () => {
+  const run = await start()
+  for (const [rows, shown, id] of [
+    [[['task-1-2'], ['task-1']], 'task-1-2', 'id-task-1-2'],
+    [[['task-1', 'task-1', 9], ['task-1-2', 'task-1', 5]], 'task-1', 'id-task-1'],
+    [[['task-1'], ['task-1-2'], ['task-1-10']], 'task-1-10', 'id-task-1-10'],
+    // A renamed display name with a matching folder, and a matching name in an unrelated folder.
+    [[['task-1-3', 'Renamed by hand']], 'task-1-3', 'id-task-1-3'],
+    [[['elsewhere', 'task-1']], 'task-1', 'id-elsewhere']
+  ] as const) {
+    sameName(run, ...rows.map(row => [...row] as [string, string?, number?]))
+    const preview = await prepare(run)
+    assert.equal(preview.existing, shown)
+    await go(run, preview.token)
+    assert.deepEqual(moves(run).at(-1), ['workspace.open', { workspaceId: id }])
+  }
+})
+
+test('prepares with the plain list when Orca cannot give the status', async () => {
+  for (const action of ['start', 'worktree']) {
+    const run = await start()
+    worktrees(run, ['task-1'])
+    const plain = run.fake.answers['workspace.list']!
+    run.fake.answers['workspace.list'] = params => {
+      if ((params as { includeStatus?: boolean } | undefined)?.includeStatus) throw new Error('Status is unavailable.')
+      return plain()
+    }
+    const { made } = await create({ ...run }, action)
+    assert.equal(created(run.fake).length, 1)
+    assert.ok(made.created)
+    assert.equal((await prepare(run)).existing, 'task-1')
+    await deactivate()
+  }
+})
+
+test('offers no button to the worktree that is already open', async () => {
+  const run = await start()
+  const row = { id: 'one', path: run.one, kind: 'worktree', name: 'task-1', branch: 'main', hostId: 'local', projectId: 'project-one' }
+  run.fake.answers['workspace.list'] = () => ({ truncated: false, workspaces: [row] })
+  const preview = await prepare(run)
+  assert.deepEqual([preview.existing, preview.canOpenExisting], ['task-1', undefined])
+  await assert.rejects(go(run, preview.token), /no longer offered/)
+})

@@ -43,7 +43,7 @@ The plugin is a `trusted-worker`. Its code runs in a Node.js process with your u
 | `storage:own` | Remembers the search text, filters, and chosen agent. |
 | `workspace:read` | Finds the focused workspace and its project, and notices when focus changes. |
 | `settings:own` | Reads its own settings. |
-| `workspace:write` | Opens a task's file in the editor. |
+| `workspace:write` | Opens a task's file in the editor. Switches to an agent or a worktree when you press **Go to agent** or **Go to worktree**. |
 | `workspace:create` | Creates a worktree for a task, after you confirm. |
 | `agent:launch` | Starts the agent you chose in that worktree. |
 | `terminal:send` | Runs your `startCommand`, if you set one, after you confirm. |
@@ -57,12 +57,22 @@ The plugin is a `trusted-worker`. Its code runs in a Node.js process with your u
 
 ## Tasks and statuses
 
+- The panel reads one board at a time.
 - The last configured status counts as done, whatever its name.
 - If a task's status differs from a configured status only in case, the plugin treats them as the same status.
 - Tasks that exist only on another branch are listed with their actions disabled.
 - The plugin never changes a task's status. The agent does.
 - A status changed in a worktree shows on the original checkout's board within seconds, before any commit or merge. The CLI reads other worktrees and branches when `check_active_branches` is on, which is the default. This was tested with 2.0.5. The task file in the original checkout changes only after a merge.
 - **Start** and **Worktree only** create the worktree from your project's default base. A task that is not committed there is not in the new worktree.
+
+## Go to agent and Go to worktree
+
+- After a worktree is created, the card offers **Go to agent**. It offers **Go to worktree** instead when Orca returns no terminal.
+- If Orca cannot focus the agent's terminal, **Go to agent** opens its worktree.
+- When the project already has a worktree for the task, the confirmation offers **Go to worktree**. With several matching worktrees, it names and opens the one used most recently. If Orca reports no activity for them, it takes the one with the highest number.
+- That button is left out when you are already in that worktree.
+- A custom `startCommand` gets no such button.
+- With Orca 1.4.319, an agent that this plugin starts opens in a terminal, even if your setting for that agent is Chat. This comes from Orca's code and was not tried in the app.
 
 ## Board configuration
 
