@@ -301,8 +301,7 @@ function taskCard(task: Task, board: Board, options: PanelOptions, named: boolea
         <List label={task.id}>
           <ListItem key={key} icon={open ? 'collapse' : 'next'} current={open} onPress={toggle}>
             <Text weight="medium">{task.title}</Text>
-            {named ? <Row gap="xs" wrap><Text size="xs" weight="medium">{project.name}</Text><Text muted size="xs">{`· ${summary}`}</Text></Row>
-              : <Text muted size="xs">{summary}</Text>}
+            <Text muted size="xs">{named ? <Text size="xs" weight="medium">{project.name}</Text> : null}{named ? ` · ${summary}` : summary}</Text>
           </ListItem>
         </List>
       </Box>
