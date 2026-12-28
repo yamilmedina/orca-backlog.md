@@ -9,13 +9,13 @@ import type { OrcaWorkerApi } from 'orca/worker'
 export const cli = fileURLToPath(new URL('./fixtures/backlog.cjs', import.meta.url))
 
 export const listed = (id: string, over: object = {}) => ({ id, title: id, status: 'To Do', labels: [], ...over })
-export const list = (...tasks: object[]) => JSON.stringify({ schemaVersion: 2, kind: 'task-list', tasks })
+export const list = (...tasks: object[]) => JSON.stringify({ schemaVersion: 3, kind: 'task-list', tasks })
 
 /** A made-up repository whose list holds TASK-1, with a file for it. */
 export async function fakeRepo(...tasks: object[]): Promise<string> {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'backlog-fake-')))
   await mkdir(join(root, 'backlog/tasks'), { recursive: true })
-  await writeFile(join(root, 'backlog/config.yml'), 'statuses: ["To Do", "Done"]\n')
+  await writeFile(join(root, 'backlog/config.yml'), 'backlog_data_version: 1\nstatuses: ["To Do", "Done"]\n')
   await writeFile(join(root, 'backlog/tasks/task-1 - a.md'), 'x')
   await writeFile(join(root, 'list.json'), list(...(tasks.length ? tasks : [listed('TASK-1')])))
   return root

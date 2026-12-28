@@ -10,11 +10,11 @@ import * as main from './worker.ts'
 
 const cli = fileURLToPath(new URL('./fixtures/backlog.cjs', import.meta.url))
 const io: Discovery = { home: '/fake', shell: '/bin/zsh', executable: async path => path === cli, lookup: async () => cli }
-const config = 'project_name: "Demo"\nstatuses: ["To Do", "In Review", "Done"]\n'
+const config = 'backlog_data_version: 1\nproject_name: "Demo"\nstatuses: ["To Do", "In Review", "Done"]\n'
 const hostile = 'Untrusted ; & | `cmd` $(touch /tmp/never) {agent} {id}'
 
 const listed = (id: string, title: string, status = 'To Do') => ({ id, title, status, labels: [], acceptanceCriteriaCount: 0 })
-const list = (...tasks: object[]) => JSON.stringify({ schemaVersion: 2, kind: 'task-list', tasks })
+const list = (...tasks: object[]) => JSON.stringify({ schemaVersion: 3, kind: 'task-list', tasks })
 
 async function repo(): Promise<string> {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'backlog-worker-')))

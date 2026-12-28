@@ -26,31 +26,26 @@ Each repository shows its own board. The panel switches when you focus another r
 
 ## Before you install
 
-This is not the same plugin as the other Backlog.md plugins for Orca. This one reads 2.x boards only.
+This is not the same plugin as the other Backlog.md plugins for Orca. This one needs Backlog.md 2.1 or newer.
 
 You need:
 
 - Orca 1.4.259 or newer.
-- Backlog.md 2.x. The plugin is tested with 2.0.5.
+- Backlog.md 2.1 or newer. The plugin is tested with 2.1.1.
 - A local repository with its board in `backlog/` or `.backlog/`, and `config.yml` inside that folder.
 
 Remote (SSH) workspaces, custom board folders, and a root `backlog.config.yml` are not supported.
 
 ### If your board comes from Backlog.md 1.x
 
-The plugin has no migration of its own. The Backlog.md 2.x CLI converts a 1.x board the first time it reads it.
-
-> [!WARNING]
-> The plugin runs that CLI when you focus a repository. If you have not converted the board yet, focusing the repository converts it without asking.
-
-Convert the board yourself before you load the plugin:
+The plugin does not convert boards. For a 1.x board it runs nothing and shows what to run. A board that only Backlog.md 2.0.0 has used gets the same message.
 
 1. Commit your work.
-2. In the repository, run `backlog task list` with the 2.x CLI.
+2. In the repository, run `backlog task list --plain` with Backlog.md 2.1 or newer.
 3. Review the diff.
-4. Commit the changes.
+4. Commit the changes. Until you do, new worktrees still have the old board.
 
-Expect these changes in the diff:
+The board then opens by itself. If it does not, the command printed what to fix first. Expect these changes in the diff:
 
 - `config.yml` has a new `backlog_data_version`.
 - The Backlog.md block in `AGENTS.md` and `CLAUDE.md` is rewritten.
@@ -85,7 +80,7 @@ The plugin runs with your user account's access to the machine. See [why it need
 
 ## Start your first task
 
-1. Focus a repository that has a Backlog.md 2.x board.
+1. Focus a repository that has an upgraded Backlog.md board.
 2. Open **Backlog.md** in the right sidebar.
 3. Press **Start** on a task. The card opens and shows the project, the worktree name, and the agent.
 4. Choose an agent.
@@ -117,7 +112,8 @@ The [reference](docs/reference.md) lists the defaults, the placeholders, and the
 | You see | Cause |
 |---|---|
 | **Backlog CLI not found** | Backlog.md is not installed, or it is in a folder that the plugin does not search. Set `backlogPath` to the executable. |
-| A message that 2.x is needed | The plugin found a 1.x `backlog`. Install 2.x, or set `backlogPath` to a 2.x executable. |
+| **Backlog.md 2.1 or newer is needed** | The plugin found an older `backlog`. Update it, or set `backlogPath` to a newer one. After an update, focus another repository and come back. |
+| **This board needs an upgrade** | The board is still in the 1.x format. See [If your board comes from Backlog.md 1.x](#if-your-board-comes-from-backlogmd-1x). |
 | **Start** is disabled on one task | The task exists only on another branch, so this checkout has no file for it. |
 | A task is missing in the new worktree | The task is not committed on your project's default base branch. |
 

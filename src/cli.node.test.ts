@@ -5,8 +5,8 @@ import { JsonValues, parseTaskList, resolveBacklog, SchemaError, type Discovery 
 
 const recorded = (name: string): unknown => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'))
 
-test('reads a recorded 2.0.5 task list into tasks', () => {
-  const tasks = parseTaskList(recorded('list-2.0.5.json'))
+test('reads a recorded 2.1.1 task list into tasks', () => {
+  const tasks = parseTaskList(recorded('list-2.1.1.json'))
   assert.deepEqual(tasks.map(task => task.id), ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-1.1', 'TASK-1.1.1', 'TASK-4', 'TASK-5', 'TASK-6'])
   assert.deepEqual(tasks[0], {
     id: 'TASK-1', title: 'Add login rate limit', status: 'To Do', labels: ['security'], milestone: 'm-0', priority: 'high',
@@ -15,26 +15,27 @@ test('reads a recorded 2.0.5 task list into tasks', () => {
   assert.deepEqual(tasks[2].criteria, { done: 1, total: 2 })
 })
 
-test('says that 2.x is needed for recorded 1.57.4 output', () => {
-  assert.throws(() => parseTaskList(recorded('list-1.57.4.json')), (error: unknown) =>
-    error instanceof SchemaError && error.state === 'old-version' && /Backlog\.md 2\.x is needed/.test(error.message))
+test('says that the CLI is too old for schema 1, as 1.57.4 records it, and schema 2', () => {
+  for (const value of [recorded('list-1.57.4.json'), { schemaVersion: 2, kind: 'task-list', tasks: [] }]) {
+    assert.throws(() => parseTaskList(value), (error: unknown) => error instanceof SchemaError && error.state === 'old-version')
+  }
 })
 
 test('names any other schema', () => {
-  for (const schemaVersion of [3, '2', undefined]) {
+  for (const schemaVersion of [4, '3', undefined]) {
     assert.throws(() => parseTaskList({ schemaVersion, kind: 'task-list', tasks: [] }), (error: unknown) =>
-      error instanceof SchemaError && error.state === 'schema-error' && error.message.includes(String(schemaVersion)))
+      error instanceof SchemaError && error.state === 'schema-error' && error.message.includes(`schemaVersion ${String(schemaVersion)}, expected 3`))
   }
 })
 
 test('refuses a response that is not a task list', () => {
-  for (const value of [{ schemaVersion: 2, kind: 'task-view' }, { schemaVersion: 2, kind: 'task-list', tasks: [{ id: 'TASK-1' }] }, null]) {
+  for (const value of [{ schemaVersion: 3, kind: 'task-view' }, { schemaVersion: 3, kind: 'task-list', tasks: [{ id: 'TASK-1' }] }, null]) {
     assert.throws(() => parseTaskList(value))
   }
 })
 
 test('drops optional fields of the wrong type', () => {
-  const [task] = parseTaskList({ schemaVersion: 2, kind: 'task-list', tasks: [{ id: 'TASK-1', title: 'A', status: 'To Do', labels: [], priority: 3, assignees: ['@a', 1], milestone: {} }] })
+  const [task] = parseTaskList({ schemaVersion: 3, kind: 'task-list', tasks: [{ id: 'TASK-1', title: 'A', status: 'To Do', labels: [], priority: 3, assignees: ['@a', 1], milestone: {} }] })
   assert.deepEqual(task, { id: 'TASK-1', title: 'A', status: 'To Do', labels: [], milestone: null, priority: null, type: null, assignees: ['@a'], criteria: { done: 0, total: 0 }, isReady: false, archived: false })
 })
 

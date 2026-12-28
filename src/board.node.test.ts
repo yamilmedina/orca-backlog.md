@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { configList, locateBoard, readProject, taskFile, taskFileIds, watchBoard } from './board.ts'
+import { configList, isUpgraded, locateBoard, readProject, taskFile, taskFileIds, watchBoard } from './board.ts'
 
 const made: string[] = []
 afterEach(async () => { for (const path of made.splice(0)) await rm(path, { recursive: true, force: true }) })
@@ -152,4 +152,12 @@ test('refuses a task folder that links outside the repository', async () => {
   const root = await repo({ 'backlog/config.yml': config })
   await symlink(outside, join(root, 'backlog/tasks'))
   await assert.rejects(taskFile(root, 'backlog', 'TASK-1'), /task folder is not inside/)
+})
+
+test('takes a board for 2.x only with a top-level data version key', () => {
+  for (const quote of ['', '"', "'"]) assert.equal(isUpgraded(`${config}${quote}backlog_data_version${quote}: 1\n`), true, quote)
+  assert.equal(isUpgraded(`\uFEFFbacklog_data_version: 1\r\n${config}`), true)
+  for (const text of [config, '', '# backlog_data_version: 1\n', 'nested:\n  backlog_data_version: 1\n', 'backlog_data_version_old: 1\n', `"backlog_data_version': 1\n`]) {
+    assert.equal(isUpgraded(text), false, text)
+  }
 })

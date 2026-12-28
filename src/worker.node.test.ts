@@ -392,3 +392,36 @@ test('offers no button to the worktree that is already open', async () => {
   assert.deepEqual([preview.existing, preview.canOpenExisting], ['task-1', undefined])
   await assert.rejects(go(run, preview.token), /no longer offered/)
 })
+
+test('never starts the CLI on a 1.x board, and opens it by itself once it is upgraded', async () => {
+  const one = await fakeRepo()
+  const two = await fakeRepo()
+  roots.push(one, two)
+  await writeFile(join(one, 'backlog/config.yml'), 'statuses: ["To Do", "Done"]\n')
+  const fake = fakeOrca({ one, two })
+  await activate(fake.orca, io())
+  const until = async (check: (value: Snapshot) => boolean) => {
+    const deadline = Date.now() + 5000
+    for (;;) {
+      const value = await fake.request<Snapshot>('tasks.get')
+      if (check(value)) return
+      if (Date.now() > deadline) throw new Error(`Timed out: ${JSON.stringify(value)}`)
+      await delay(10)
+    }
+  }
+  const asked = () => until(value => value.state === 'old-board')
+  await asked()
+  fake.focus('two')
+  await until(value => value.state === 'ready')
+  fake.focus('one')
+  await asked()
+  // A new CLI path restarts the reading.
+  fake.changeSettings({ backlogPath: '/opt/nowhere' })
+  await until(value => value.state === 'cli-missing')
+  fake.changeSettings({ backlogPath: cli })
+  await asked()
+  await delay(300)
+  assert.equal(await exists(join(one, 'starts')), false)
+  await writeFile(join(one, 'backlog/config.yml'), 'backlog_data_version: 1\nstatuses: ["To Do", "Done"]\n')
+  await until(value => value.state === 'ready' && value.board.root === one)
+})

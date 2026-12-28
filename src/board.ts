@@ -135,6 +135,9 @@ async function readMilestones(folder: string): Promise<Project['milestones']> {
   return [...found].map(([id, title]) => ({ id, title }))
 }
 
+// Any 2.x CLI converts a board without this key on its first read, so none may be started on one.
+export const isUpgraded = (config: string) => /^\uFEFF?(["']?)backlog_data_version\1\s*:/m.test(config)
+
 // Throws when config.yml is unreadable or malformed, so a half-edited file is never published.
 export async function readProject(root: string, folder: string): Promise<Project> {
   const config = await readFile(join(root, folder, 'config.yml'), 'utf8')

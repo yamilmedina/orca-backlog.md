@@ -35,8 +35,15 @@ const MAX_VALUE = 1024
 
 const titles: Record<Problem, string> = {
   'no-workspace': 'No workspace selected', 'no-backlog': 'No Backlog.md found', 'unsupported-layout': 'Board layout not supported',
-  'cli-missing': 'Backlog CLI not found', 'cli-error': 'Could not read tasks', 'old-version': 'Backlog.md 2.x is needed',
+  'cli-missing': 'Backlog CLI not found', 'cli-error': 'Could not read tasks', 'old-board': 'This board needs an upgrade', 'old-version': 'Backlog.md 2.1 or newer is needed',
   'schema-error': 'Unsupported Backlog response'
+}
+
+// What to do about it, for the states where the person has something to run.
+const steps: Partial<Record<Problem, string>> = {
+  'cli-missing': 'Install Backlog.md 2.1 or newer, or set **backlogPath** to the absolute path of its executable in the plugin settings.',
+  'old-board': 'Commit your work, then run this in the repository with Backlog.md 2.1 or newer:\n\n```sh\nbacklog task list --plain\n```\n\nReview the changes and commit them.',
+  'old-version': '```sh\nnpm install -g backlog.md\n```\n\nThen focus another repository and come back. Or set **backlogPath** in the plugin settings to a newer one.'
 }
 
 const keyOf = (task: { project: string | null; id: string }) => `${task.project ?? ''}/${task.id}`
@@ -286,10 +293,13 @@ function taskCard(task: Task, board: Board, options: PanelOptions) {
 export default function Panel() {
   const value = read(snapshot)
   if (value.state === 'loading') return <EmptyState title="Loading Backlog.md…" />
-  if (value.state !== 'ready') return <Stack gap="md">
-    <EmptyState title={titles[value.state]} description={value.message} />
-    {value.state === 'cli-missing' ? <Markdown content="Install Backlog.md 2.x, or set **backlogPath** to the absolute path of its executable in the plugin settings." /> : null}
-  </Stack>
+  if (value.state !== 'ready') {
+    const next = steps[value.state]
+    return <Stack gap="md">
+      <EmptyState title={titles[value.state]} description={value.message} />
+      {next ? <Markdown content={next} /> : null}
+    </Stack>
+  }
   const { board, options } = value
   const query = read(search)
   const sections = statusSections(board, options.showDone)

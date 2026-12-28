@@ -41,7 +41,7 @@ export type PluginSettings = {
 export type PanelOptions = { showDone: boolean; agents: string[] }
 
 export type Problem =
-  | 'no-workspace' | 'no-backlog' | 'unsupported-layout' | 'cli-missing' | 'cli-error' | 'old-version' | 'schema-error'
+  | 'no-workspace' | 'no-backlog' | 'unsupported-layout' | 'cli-missing' | 'cli-error' | 'old-board' | 'old-version' | 'schema-error'
 
 export type Snapshot =
   | { state: 'loading' }
