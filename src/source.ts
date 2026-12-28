@@ -32,7 +32,7 @@ export async function openSource(root: string, options: {
   settledMs?: number
   onState(state: SourceState): void
   onStale(): void
-}): Promise<{ close(): Promise<void> }> {
+}): Promise<{ close(): Promise<void>; refresh(): void }> {
   let closed = false
   let stale = false
   let failed = false
@@ -201,5 +201,12 @@ export async function openSource(root: string, options: {
       await watchCli(binary)
     }
   }
-  return { close }
+  // For what no watch sees, such as a project folder that was renamed.
+  const refresh = () => then(async () => {
+    if (failed || !projects.length) return
+    listedWith = undefined
+    await reread()
+    await publish()
+  })
+  return { close, refresh }
 }

@@ -58,10 +58,17 @@ let stopActive: (() => Promise<void>) | undefined
 export default async function activate(orca: OrcaWorkerApi, io: Discovery = systemDiscovery): Promise<void> {
   let settings = DEFAULT_SETTINGS
   let snapshot: Snapshot = { state: 'loading' }
-  let source: { close(): Promise<void> } | undefined
+  let source: Awaited<ReturnType<typeof openSource>> | undefined
+  // What `source` reads, and its last answer. It is replaced with the source.
+  let reading: { root: string; workspace?: true; backlogPath: string; state: SourceState } | undefined
   let focused: string | null | undefined
   // Counts focus changes, so that the panel knows when to choose the project again.
   let focusSeq = 0
+  // The focus moved, and the board on screen may not be its own: it is shown, but not acted on.
+  let moved = false
+  // The workspace that Open is about to focus. The panel then stays as it is.
+  let following: string | undefined
+  let staying = false
   // What ties a workspace's projects to Orca: its repositories, and where the focus is.
   let repositories: Awaited<ReturnType<typeof localProjects>> = []
   let focus: { path: string; orca?: { path: string; name: string } } = { path: '' }
@@ -75,7 +82,7 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
   // Counts previews, so that a slow creation cannot take the place of what a newer one offers.
   let offers = 0
 
-  const board = (): Board | undefined => snapshot.state === 'ready' ? snapshot.board : undefined
+  const board = (): Board | undefined => snapshot.state === 'ready' && !moved ? snapshot.board : undefined
 
   const readSettings = async (): Promise<PluginSettings> => {
     const next = { ...DEFAULT_SETTINGS }
@@ -125,9 +132,18 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
     const current = () => !stopped && token === generation
     // A newer open is coming. It replaces the source, which may already be newer than this request.
     if (!current()) return
-    await source?.close()
-    source = undefined
-    if (!current()) return
+    const close = async () => {
+      reading = undefined
+      await source?.close()
+      source = undefined
+    }
+    // Instead of any board.
+    const say = async (state: SourceState) => {
+      await close()
+      if (!current()) return
+      moved = false
+      publish(state)
+    }
     try {
       settings = await readSettings()
       // A focus event is newer than anything this read can answer.
@@ -136,31 +152,55 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
         focused ??= context?.workspaceId ?? null
       }
       if (!current()) return
-      if (!focused) return publish({ state: 'no-workspace', message: 'Focus a workspace to read its Backlog.md tasks.' })
+      if (!focused) return await say({ state: 'no-workspace', message: 'Focus a workspace to read its Backlog.md tasks.' })
       const { workspaces } = await orca.host.call('workspace.list')
       if (!current()) return
       const workspace = workspaces.find(item => item.id === focused)
-      if (!workspace) return publish({ state: 'no-workspace', message: 'The focused workspace is unavailable.' })
+      if (!workspace) return await say({ state: 'no-workspace', message: 'The focused workspace is unavailable.' })
       // The CLI runs on this computer, so a remote path would read the wrong files.
-      if ((workspace.hostId ?? 'local') !== 'local') return publish({ state: 'no-backlog', message: 'Boards in remote workspaces are not supported.' })
+      if ((workspace.hostId ?? 'local') !== 'local') return await say({ state: 'no-backlog', message: 'Boards in remote workspaces are not supported.' })
       const chosen = await chooseBoard(workspace.path, settings.workspacePath, io.home)
       if (!current()) return
-      if ('error' in chosen) return publish({ state: 'workspace-error', message: chosen.error })
+      if ('error' in chosen) return await say({ state: 'workspace-error', message: chosen.error })
+      const shown = snapshot.state === 'ready' ? snapshot.board : undefined
+      const stays = staying && shown?.workspace && shown.root === chosen.root
       if (chosen.workspace) {
-        repositories = await localProjects((await orca.host.call('project.list')).projects)
-        const orcaProject = repositories.find(item => item.id === workspace.projectId)
-        focus = { path: await realpath(workspace.path).catch(() => workspace.path), orca: orcaProject }
+        const local = await localProjects((await orca.host.call('project.list')).projects)
+        const path = await realpath(workspace.path).catch(() => workspace.path)
         if (!current()) return
+        repositories = local
+        if (!stays) focus = { path, orca: local.find(item => item.id === workspace.projectId) }
       }
+      if (moved && !stays) focusSeq++
+      // Another repository of the same workspace: closing the board would only make it blink.
+      if (source && reading?.state.state === 'ready' && reading.root === chosen.root && reading.workspace === chosen.workspace && reading.backlogPath === settings.backlogPath) {
+        moved = false
+        publish(reading.state)
+        return source.refresh()
+      }
+      if (moved) publish({ state: 'loading' })
+      moved = false
+      await close()
+      if (!current()) return
+      const mine: NonNullable<typeof reading> = { ...chosen, backlogPath: settings.backlogPath, state: { state: 'loading' } }
+      reading = mine
       source = await openSource(chosen.root, {
         workspace: chosen.workspace,
         backlogPath: settings.backlogPath,
         io,
-        onState: state => { if (current()) publish(state) },
-        onStale: () => { if (current()) void schedule() }
+        onState: state => {
+          mine.state = state
+          // While the focus moves, `open` decides whether this board is still the one to show.
+          if (reading === mine && !stopped && !moved) publish(state)
+        },
+        onStale: () => {
+          if (reading !== mine || stopped) return
+          reading = undefined
+          void schedule()
+        }
       })
     } catch (error) {
-      if (current()) publish({ state: 'cli-error', message: `Could not read Backlog.md: ${String(error)}` })
+      if (current()) await say({ state: 'cli-error', message: `Could not read Backlog.md: ${String(error)}` })
     }
   }
   const schedule = () => {
@@ -194,7 +234,10 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
       const elsewhere = workspaceId !== focused
       await orca.host.call('editor.open', { workspaceId, path })
       // Orca opens the tab without showing its workspace.
-      if (elsewhere && orca.host.has('workspace.open')) await orca.host.call('workspace.open', { workspaceId })
+      if (elsewhere && orca.host.has('workspace.open')) {
+        following = workspaceId
+        await orca.host.call('workspace.open', { workspaceId })
+      }
       return { opened: true as const }
     }),
     orca.panels.handle('tasks.prepare', async input => {
@@ -250,8 +293,9 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
       const next = context?.workspaceId ?? null
       if (next === focused) return
       focused = next
-      focusSeq++
-      publish({ state: 'loading' })
+      moved = true
+      staying = next !== null && next === following
+      following = undefined
       return schedule()
     })
   ]

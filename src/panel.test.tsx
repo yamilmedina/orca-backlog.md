@@ -773,6 +773,17 @@ test('names the project on each card with All projects, and not with one', async
   await clean(view)
 })
 
+test('closes the open card when the focus changes, though the workspace stays', async () => {
+  const view = await draw(workspace())
+  const isOpen = () => view.find(shopRow('flower-shop/TASK-1'))!.props.current
+  await view.press(shopRow('flower-shop/TASK-1'))
+  await publish(view, workspace())
+  assert.equal(isOpen(), true)
+  await publish(view, workspace({ seq: 2 }))
+  assert.equal(isOpen(), false)
+  await clean(view)
+})
+
 test('follows the project of the focus, and keeps a choice until the focus changes', async () => {
   const view = await draw(workspace({ chosen: 'flower-shop' }))
   assert.equal(picker(view)!.props.value, 'p:flower-shop')

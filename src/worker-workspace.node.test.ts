@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { rm, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -268,4 +268,85 @@ test('leaves a 1.x repository with a list of project names as its own board', as
   await ready(run.fake)
   await writeFile(join(run.own, 'backlog/config.yml'), 'statuses: ["To Do", "Done"]\nprojects: ["web", "mobile"]\n')
   await until(run.fake, value => value.state === 'old-board')
+})
+
+/** What the panel would draw: the answer after each signal. */
+function watch(fake: Fake): string[] {
+  const seen: string[] = []
+  const { post } = fake.orca.panels
+  fake.orca.panels.post = ((event: 'tasks.changed', payload: null) => {
+    post(event, payload)
+    void fake.request<Snapshot>('tasks.get').then(value => seen.push(value.state === 'ready' ? `${value.options.focus?.project}` : value.state))
+  }) as typeof post
+  return seen
+}
+
+test('keeps the workspace on screen when the focus moves to another repository that shows it', async () => {
+  const run = await start({}, ['space', 'flower-shop', 'code'])
+  await rm(join(run.flower, 'backlog'), { recursive: true })
+  await ready(run.fake)
+  const seen = watch(run.fake)
+  run.fake.focus('flower-shop')
+  await until(run.fake, value => value.state === 'ready' && value.options.focus!.project === 'flower-shop')
+  run.fake.focus('code')
+  await until(run.fake, value => value.state === 'ready' && value.options.focus!.project === null)
+  await delay(300)
+  assert.deepEqual(seen, ['flower-shop', 'null'])
+  assert.equal(await readFile(join(run.space, 'starts'), 'utf8'), '.')
+  // The kept board still follows its files.
+  await writeFile(join(run.space, 'list.json'), list(listed('TASK-1', { project: 'flower-shop', title: 'New' })))
+  await until(run.fake, value => value.state === 'ready' && value.board.tasks[0]?.title === 'New')
+})
+
+test('never shows one board under the focus of another', async () => {
+  const run = await start({}, ['space', 'own'])
+  await ready(run.fake)
+  const seen = watch(run.fake)
+  run.fake.focus('own')
+  // Until the new board is known, the old one can be seen but not acted on.
+  await assert.rejects(run.fake.request('tasks.prepare', action('flower-shop')), /not on the board/)
+  await until(run.fake, value => value.state === 'ready' && value.board.root === run.own)
+  await delay(50)
+  assert.deepEqual(seen, ['loading', 'undefined'])
+})
+
+test('looks at the project folders again on a focus change, though the board stays', async () => {
+  const run = await start({}, ['space', 'code'])
+  await ready(run.fake)
+  await rename(join(run.space, 'book-shop'), join(run.space, 'gone'))
+  await writeFile(join(run.space, 'workspace.json'), workspaceList(run.space, 'flower-shop', { id: 'book-shop', error: "ENOENT: no such file or directory, realpath 'x'" }))
+  run.fake.focus('code')
+  await until(run.fake, value => value.state === 'ready' && value.board.projects[1]?.error === 'Its folder is missing.')
+})
+
+test('reads a board that failed again on a focus change', async () => {
+  const run = await start({}, ['space', 'code'])
+  await ready(run.fake)
+  await writeFile(join(run.space, 'backlog/config.yml'), workspaceConfig.replace('backlog_data_version: 1\n', ''))
+  await until(run.fake, value => value.state === 'old-workspace')
+  const seen = watch(run.fake)
+  run.fake.focus('code')
+  await delay(200)
+  assert.deepEqual(seen, ['loading', 'old-workspace'])
+})
+
+test('keeps the project when Open moves the focus to the workspace folder', async () => {
+  const run = await start({}, ['flower-shop', 'space', 'code'])
+  await rm(join(run.flower, 'backlog'), { recursive: true })
+  run.fake.focus('code')
+  run.fake.focus('flower-shop')
+  const before = (await until(run.fake, value => value.state === 'ready' && value.options.focus!.project === 'flower-shop') as Ready).options.focus
+  const seen = watch(run.fake)
+  run.fake.during.set('workspace.open', () => run.fake.focus('space'))
+  await run.fake.request('tasks.open', task('flower-shop'))
+  await delay(300)
+  assert.deepEqual((await ready(run.fake)).options.focus, before)
+  assert.ok(seen.every(value => value === 'flower-shop'), String(seen))
+  // Going there by hand still chooses again.
+  run.fake.focus('code')
+  await until(run.fake, value => value.state === 'ready' && value.options.focus!.project === null)
+  run.fake.focus('flower-shop')
+  await until(run.fake, value => value.state === 'ready' && value.options.focus!.project === 'flower-shop')
+  run.fake.focus('space')
+  await until(run.fake, value => value.state === 'ready' && value.options.focus!.project === null)
 })
