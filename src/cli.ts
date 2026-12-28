@@ -93,10 +93,10 @@ export class JsonValues {
 export class SchemaError extends Error {
   readonly state: Extract<Problem, 'old-version' | 'schema-error'>
   constructor(version: unknown) {
-    super(version === 1
-      ? 'Backlog.md 2.x is needed. This CLI prints the 1.x format. Upgrade it, or set backlogPath to a 2.x executable.'
-      : `Unsupported Backlog.md response: schemaVersion ${String(version)}, expected 2.`)
-    this.state = version === 1 ? 'old-version' : 'schema-error'
+    // 1.x prints schema 1 and 2.0 prints schema 2.
+    const old = version === 1 || version === 2
+    super(old ? 'Update it:' : `Unsupported Backlog.md response: schemaVersion ${String(version)}, expected 3.`)
+    this.state = old ? 'old-version' : 'schema-error'
   }
 }
 
@@ -126,7 +126,7 @@ function parseTask(value: unknown): ListedTask {
 
 export function parseTaskList(value: unknown): ListedTask[] {
   if (!isObject(value)) throw new Error('Expected a Backlog task-list response.')
-  if (value.schemaVersion !== 2) throw new SchemaError(value.schemaVersion)
+  if (value.schemaVersion !== 3) throw new SchemaError(value.schemaVersion)
   if (value.kind !== 'task-list' || !Array.isArray(value.tasks)) throw new Error('Expected a Backlog task-list response.')
   return value.tasks.map(parseTask)
 }

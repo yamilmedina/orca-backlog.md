@@ -72,10 +72,12 @@ The plugin is a `trusted-worker`. Its code runs in a Node.js process with your u
 - When the project already has a worktree for the task, the confirmation offers **Go to worktree**. With several matching worktrees, it names and opens the one used most recently. If Orca reports no activity for them, it takes the one with the highest number.
 - That button is left out when you are already in that worktree.
 - A custom `startCommand` gets no such button.
-- With Orca 1.4.319, an agent that this plugin starts opens in a terminal, even if your setting for that agent is Chat. This comes from Orca's code and was not tried in the app.
+- With Orca 1.4.319, an agent that this plugin starts opens in a terminal, even if your setting for that agent is Chat. This was confirmed in the app.
 
 ## Board configuration
 
+- The plugin starts `backlog` only if `config.yml` has a top-level `backlog_data_version` key, because any 2.x CLI converts a board without it on its first read. It checks before every start. If the key goes away, for example after `git switch`, it stops reading the board. If it cannot read `config.yml`, it starts nothing.
+- The plugin reads `schemaVersion` 3, which Backlog.md 2.1 writes. It reports an older CLI for 1 and 2, and refuses any other version.
 - The board folder must be `backlog/` or `.backlog/`, with `config.yml` inside it. The plugin does not read the layouts that `backlog init --backlog-dir <other>` and `backlog init --config-location root` create.
 - The parser for `config.yml` reads flow lists, on one line or several, and block lists. It does not read YAML anchors, aliases, or block scalars.
 

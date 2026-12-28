@@ -1,6 +1,6 @@
 # orca-backlog.md: notes for agents
 
-An Orca plugin (`orca-plugin.json`, `src/`) that shows and starts Backlog.md 2.x tasks. Everything in
+An Orca plugin (`orca-plugin.json`, `src/`) that shows and starts the tasks of Backlog.md 2.1 and newer. Everything in
 this repository is written in English: code, comments, docs and commit messages. This repository is
 public or will be: use made-up task names, and no personal paths or ticket ids.
 

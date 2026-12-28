@@ -732,3 +732,15 @@ test('shows no error and stays usable when the board changes during the request'
     await clean(view)
   }
 })
+
+test('says what to run for a 1.x board and for an old CLI, with nothing to press', async () => {
+  const view = await draw(problems.oldBoard)
+  const drawn = () => JSON.stringify(view.tree())
+  for (const part of [/This board needs an upgrade/, /1\.x format/, /Commit your work, then run this/, /backlog task list --plain/, /Review the changes and commit them\./]) assert.match(drawn(), part)
+  assert.equal(view.findAll({ type: 'Button' }).length, 0)
+  await publish(view, problems.oldVersion)
+  for (const part of [/Backlog\.md 2\.1 or newer is needed/, /Update it:/, /npm install -g backlog\.md/, /backlogPath/]) assert.match(drawn(), part)
+  assert.ok(!drawn().includes('task list --plain'))
+  assert.equal(view.findAll({ type: 'Button' }).length, 0)
+  await clean(view)
+})

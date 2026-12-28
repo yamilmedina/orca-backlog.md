@@ -1,7 +1,7 @@
 // Turns one repository into Board snapshots: the CLI's tasks plus what only the folder knows.
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { locateBoard, readProject, taskFileIds, watchBoard } from './board.ts'
+import { isUpgraded, locateBoard, readProject, taskFileIds, watchBoard } from './board.ts'
 import { resolveBacklog, SchemaError, watchTasks, type Discovery, type ListedTask } from './cli.ts'
 import type { Board, Problem, Project } from './protocol.ts'
 
@@ -78,6 +78,9 @@ export async function openSource(root: string, options: {
         if (await config() !== startedWith) restart()
         return
       }
+      // A branch switch can bring the 1.x config back. The next source refuses to start on it.
+      const now = await config()
+      if (stopCli && now !== undefined && !isUpgraded(now)) return restart()
       await reread()
       await publish()
     })
@@ -90,10 +93,13 @@ export async function openSource(root: string, options: {
     await stopCli?.()
   }
 
+  // Every start of the CLI goes through here.
   async function watchCli(binary: string): Promise<void> {
     // A change from what the last run started with is the cue to try again after giving up.
     startedWith = await config()
     if (closed) return
+    if (startedWith === undefined) return fail('cli-error', `Could not read ${folder}/config.yml, so Backlog.md was not started.`)
+    if (!isUpgraded(startedWith)) return fail('old-board', 'It uses the Backlog.md 1.x format. The plugin needs Backlog.md 2.1 or newer.')
     const startedAt = Date.now()
     try {
       stopCli = watchTasks(binary, root, {
@@ -126,7 +132,7 @@ export async function openSource(root: string, options: {
     // A later change to the config is the cue to try a failed read again.
     startedWith = await config()
     const binary = await resolveBacklog(options.backlogPath, options.io)
-    if (!binary) fail('cli-missing', 'Backlog CLI not found. Install Backlog.md 2.x or set backlogPath to its executable.')
+    if (!binary) fail('cli-missing', 'Backlog CLI not found. Install Backlog.md 2.1 or newer or set backlogPath to its executable.')
     else {
       await reread()
       await watchCli(binary)

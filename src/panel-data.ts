@@ -32,10 +32,11 @@ export const problems: Record<string, Snapshot> = {
   noWorkspace: { state: 'no-workspace', message: 'Focus a workspace to read its Backlog.md tasks.' },
   noBacklog: { state: 'no-backlog', message: 'This repository has no Backlog.md board in backlog/ or .backlog/.' },
   unsupported: { state: 'unsupported-layout', message: 'This board keeps its configuration in backlog.config.yml, which is not supported.' },
-  cliMissing: { state: 'cli-missing', message: 'Backlog CLI not found. Install Backlog.md 2.x or set backlogPath to its executable.' },
+  cliMissing: { state: 'cli-missing', message: 'Backlog CLI not found. Install Backlog.md 2.1 or newer or set backlogPath to its executable.' },
   cliError: { state: 'cli-error', message: 'Backlog CLI watch stopped (2). fixture failure' },
-  oldVersion: { state: 'old-version', message: 'Backlog.md 2.x is needed. This CLI prints the 1.x format.' },
-  schemaError: { state: 'schema-error', message: 'Unsupported Backlog.md response: schemaVersion 3, expected 2.' }
+  oldBoard: { state: 'old-board', message: 'It uses the Backlog.md 1.x format. The plugin needs Backlog.md 2.1 or newer.' },
+  oldVersion: { state: 'old-version', message: 'Update it:' },
+  schemaError: { state: 'schema-error', message: 'Unsupported Backlog.md response: schemaVersion 4, expected 3.' }
 }
 
 export const preview = (prompt = false): ActionPreview => ({
