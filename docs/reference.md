@@ -62,7 +62,7 @@ The plugin is a `trusted-worker`. Its code runs in a Node.js process with your u
 - If a task's status differs from a configured status only in case, the plugin treats them as the same status.
 - Tasks that exist only on another branch are listed with their actions disabled.
 - The plugin never changes a task's status. The agent does.
-- A status changed in a worktree shows on the original checkout's board within seconds, before any commit or merge. The CLI reads other worktrees and branches when `check_active_branches` is on, which is the default. This was tested with 2.0.5. The task file in the original checkout changes only after a merge.
+- A status changed in a worktree shows on the original checkout's board within seconds, before any commit or merge. The CLI reads other worktrees and branches when `check_active_branches` is on, which is the default. This was tested with 2.1.1. The task file in the original checkout changes only after a merge.
 - **Start** and **Worktree only** create the worktree from your project's default base. A task that is not committed there is not in the new worktree.
 
 ## Go to agent and Go to worktree
@@ -76,7 +76,7 @@ The plugin is a `trusted-worker`. Its code runs in a Node.js process with your u
 
 ## Board configuration
 
-- The plugin starts `backlog` only if `config.yml` has a top-level `backlog_data_version` key, because any 2.x CLI converts a board without it on its first read. It checks before every start. If the key goes away, for example after `git switch`, it stops reading the board. If it cannot read `config.yml`, it starts nothing.
+- The plugin starts `backlog` only if `config.yml` has a top-level `backlog_data_version` key, because any 2.x CLI converts a board without it on its first read. It checks before every start. If the key goes away, for example after `git switch`, it stops reading the board. A switch to a 1.x branch within a few hundredths of a second after the CLI starts can still convert that board. If it cannot read `config.yml`, it starts nothing.
 - The plugin reads `schemaVersion` 3, which Backlog.md 2.1 writes. It reports an older CLI for 1 and 2, and refuses any other version.
 - The board folder must be `backlog/` or `.backlog/`, with `config.yml` inside it. The plugin does not read the layouts that `backlog init --backlog-dir <other>` and `backlog init --config-location root` create.
 - The parser for `config.yml` reads flow lists, on one line or several, and block lists. It does not read YAML anchors, aliases, or block scalars.

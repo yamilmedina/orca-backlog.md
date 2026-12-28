@@ -38,14 +38,14 @@ Remote (SSH) workspaces, custom board folders, and a root `backlog.config.yml` a
 
 ### If your board comes from Backlog.md 1.x
 
-The plugin does not convert boards. For a 1.x board it runs nothing and shows what to run. A board that only Backlog.md 2.0.0 or 2.0.1 has used gets the same message.
+The plugin does not convert boards. For a 1.x board it runs nothing and shows what to run. A board that only Backlog.md 2.0.0 has used gets the same message.
 
 1. Commit your work.
 2. In the repository, run `backlog task list --plain` with Backlog.md 2.1 or newer.
 3. Review the diff.
 4. Commit the changes. Until you do, new worktrees still have the old board.
 
-The board then opens by itself. Expect these changes in the diff:
+The board then opens by itself. If it does not, the command printed what to fix first. Expect these changes in the diff:
 
 - `config.yml` has a new `backlog_data_version`.
 - The Backlog.md block in `AGENTS.md` and `CLAUDE.md` is rewritten.
@@ -112,7 +112,7 @@ The [reference](docs/reference.md) lists the defaults, the placeholders, and the
 | You see | Cause |
 |---|---|
 | **Backlog CLI not found** | Backlog.md is not installed, or it is in a folder that the plugin does not search. Set `backlogPath` to the executable. |
-| **Backlog.md 2.1 or newer is needed** | The plugin found an older `backlog`. Update it, or set `backlogPath` to a newer one. |
+| **Backlog.md 2.1 or newer is needed** | The plugin found an older `backlog`. Update it, or set `backlogPath` to a newer one. After an update, focus another repository and come back. |
 | **This board needs an upgrade** | The board is still in the 1.x format. See [If your board comes from Backlog.md 1.x](#if-your-board-comes-from-backlogmd-1x). |
 | **Start** is disabled on one task | The task exists only on another branch, so this checkout has no file for it. |
 | A task is missing in the new worktree | The task is not committed on your project's default base branch. |

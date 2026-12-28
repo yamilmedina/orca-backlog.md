@@ -43,7 +43,7 @@ const titles: Record<Problem, string> = {
 const steps: Partial<Record<Problem, string>> = {
   'cli-missing': 'Install Backlog.md 2.1 or newer, or set **backlogPath** to the absolute path of its executable in the plugin settings.',
   'old-board': 'Commit your work, then run this in the repository with Backlog.md 2.1 or newer:\n\n```sh\nbacklog task list --plain\n```\n\nReview the changes and commit them.',
-  'old-version': '```sh\nnpm install -g backlog.md\n```\n\nOr set **backlogPath** in the plugin settings to a newer one.'
+  'old-version': '```sh\nnpm install -g backlog.md\n```\n\nThen focus another repository and come back. Or set **backlogPath** in the plugin settings to a newer one.'
 }
 
 const keyOf = (task: { project: string | null; id: string }) => `${task.project ?? ''}/${task.id}`
