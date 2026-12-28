@@ -4,6 +4,12 @@
 // makes it exit with that text on stderr. `starts` counts the runs, and a `stubborn` file makes it
 // ignore SIGTERM. A `once` file makes it exit after it has printed one list.
 const fs = require('node:fs')
+// `workspace list --json` prints `workspace.json`, and `listed` counts the runs.
+if (process.argv.slice(2).join(' ') === 'workspace list --json') {
+  fs.appendFileSync('listed', '.')
+  process.stdout.write(fs.readFileSync('workspace.json', 'utf8'))
+  process.exit(0)
+}
 if (process.argv.slice(2).join(' ') !== 'task list --json --watch') process.exit(9)
 fs.writeFileSync('watch.pid', String(process.pid))
 fs.appendFileSync('starts', '.')

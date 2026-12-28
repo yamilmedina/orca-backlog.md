@@ -27,8 +27,8 @@ function entries(): Entry[] {
 const remember = (root: string, filters: Filters) =>
   set(remembered, [{ root, filters }, ...entries().filter(item => item.root !== root)].slice(0, MAX_BOARDS))
 
-export function currentFilters(board: Board, tasks: Task[]): { filters: Filters; choices: Choices } {
-  const choices = filterChoices(board, tasks)
+export function currentFilters(board: Board, tasks: Task[], nameProjects?: boolean): { filters: Filters; choices: Choices } {
+  const choices = filterChoices(board, tasks, nameProjects)
   const saved = entries().find(item => item.root === board.root)?.filters
   return { choices, filters: resolveFilters({ ...NO_FILTERS, ...saved }, choices) }
 }

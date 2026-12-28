@@ -4,11 +4,13 @@ import {
 } from 'orca'
 import { currentFilters, FiltersPanel } from './filters-panel.tsx'
 import { matchesFilters, matchesSearch, statusSections } from './filters.ts'
-import { OTHER_BRANCH, type ActionInput, type ActionPreview, type Board, type PanelOptions, type Problem, type Snapshot, type Task } from './protocol.ts'
+import { OTHER_BRANCH, type ActionInput, type ActionPreview, type Board, type PanelOptions, type Problem, type Project, type Snapshot, type Task } from './protocol.ts'
 
 export const snapshot = atom<Snapshot>({ state: 'loading' })
 const search = atom('search', '', { persist: 'plugin' })
 const chosenAgent = atom('agent', '', { persist: 'plugin' })
+// The project picked in a workspace. It holds until the focus changes, and is not remembered.
+const picked = atom<{ seq: number; project: string | null } | null>(null)
 // One task is open at a time.
 export const opened = atom<string | null>(null)
 // Drawn in the task it belongs to: above a long list it would be out of sight.
@@ -35,14 +37,17 @@ const MAX_VALUE = 1024
 
 const titles: Record<Problem, string> = {
   'no-workspace': 'No workspace selected', 'no-backlog': 'No Backlog.md found', 'unsupported-layout': 'Board layout not supported',
-  'cli-missing': 'Backlog CLI not found', 'cli-error': 'Could not read tasks', 'old-board': 'This board needs an upgrade', 'old-version': 'Backlog.md 2.1 or newer is needed',
-  'schema-error': 'Unsupported Backlog response'
+  'cli-missing': 'Backlog CLI not found', 'cli-error': 'Could not read tasks', 'old-board': 'This board needs an upgrade', 'old-workspace': 'This workspace needs an upgrade', 'old-version': 'Backlog.md 2.1 or newer is needed',
+  'schema-error': 'Unsupported Backlog response', 'workspace-error': 'Workspace folder not usable'
 }
+
+const upgradeIn = (where: string) =>
+  `Commit your work, then run this in ${where} with Backlog.md 2.1 or newer:\n\n\`\`\`sh\nbacklog task list --plain\n\`\`\`\n\nReview the changes and commit them.`
 
 // What to do about it, for the states where the person has something to run.
 const steps: Partial<Record<Problem, string>> = {
   'cli-missing': 'Install Backlog.md 2.1 or newer, or set **backlogPath** to the absolute path of its executable in the plugin settings.',
-  'old-board': 'Commit your work, then run this in the repository with Backlog.md 2.1 or newer:\n\n```sh\nbacklog task list --plain\n```\n\nReview the changes and commit them.',
+  'old-board': upgradeIn('the repository'), 'old-workspace': upgradeIn('the workspace folder'),
   'old-version': '```sh\nnpm install -g backlog.md\n```\n\nThen focus another repository and come back. Or set **backlogPath** in the plugin settings to a newer one.'
 }
 
@@ -60,6 +65,28 @@ function isWaiting(key: string): boolean {
   return true
 }
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+/** The project shown alone, or null for all of them and for a single repository. */
+function chosenProject(board: Board, options: PanelOptions): Project | null {
+  const choice = read(picked)
+  const key = options.focus && (choice?.seq === options.focus.seq ? choice.project : options.focus.project)
+  return (key && board.projects.find(project => project.key === key)) || null
+}
+
+function ProjectChoice({ board, options, value }: { board: Board; options: PanelOptions; value: string | null }) {
+  // What the panel can list, whichever project is chosen.
+  const open = statusSections(board, options.showDone).flatMap(section => section.tasks)
+  const choose = (next: string) => {
+    set(picked, { seq: options.focus!.seq, project: next === 'all' ? null : next.slice(2) })
+    set(opened, null)
+    set(feedback, null)
+    set(openError, null)
+  }
+  return <Select key="project" label="Project" labelHidden value={value === null ? 'all' : `p:${value}`} onChange={choose} options={[
+    { value: 'all', label: `All projects (${open.length})` },
+    ...board.projects.map(project => ({ value: `p:${project.key}`, label: `${project.name} (${project.error ? 'cannot be read' : open.filter(task => task.project === project.key).length})` }))
+  ]} />
+}
 
 function show(next: Snapshot): void {
   // Ids repeat across boards, so nothing about a task may carry over to another one.
@@ -212,13 +239,13 @@ function Confirmation({ value, agents }: { value: Extract<Feedback, { kind: 'con
 
 function TaskDetails({ task, board, options }: { task: Task; board: Board; options: PanelOptions }) {
   const key = keyOf(task)
-  const project = board.projects.find(item => item.key === task.project)
+  const project = board.projects.find(item => item.key === task.project)!
   const agent = agentFor(options)
   const result = read(feedback)?.key === key ? read(feedback) : null
   const failedOpen = read(openError)?.key === key ? read(openError) : null
   // What the card's muted line leaves out.
   const facts = [
-    project?.milestones.find(item => item.id === task.milestone)?.title ?? task.milestone, isHigh(task) ? null : task.priority,
+    project.milestones.find(item => item.id === task.milestone)?.title ?? task.milestone, isHigh(task) ? null : task.priority,
     task.criteria.total ? `${task.criteria.done}/${task.criteria.total} checks` : null
   ].filter(Boolean).join(' · ')
   const worktreeOnly = () => {
@@ -228,8 +255,11 @@ function TaskDetails({ task, board, options }: { task: Task; board: Board; optio
   return <Stack gap="sm">
     {facts ? <Text muted size="xs">{facts}</Text> : null}
     {task.onOtherBranch ? <Callout tone="warning">{OTHER_BRANCH}</Callout> : null}
+    {project.orca === 'missing' ? <Callout tone="warning" title={`Add ${project.name} to Orca`}>Orca has no repository for this project, so there is nowhere to create a worktree.</Callout>
+      : project.orca ? <Callout tone="warning">{'shared' in project.orca ? `Two projects match the Orca repository ${project.orca.shared}. Rename it to match one project's folder.`
+        : `More than one Orca repository is named ${project.orca.ambiguous}. Rename one.`}</Callout> : null}
     <Row gap="sm" wrap>
-      <Button variant="ghost" size="sm" disabled={task.onOtherBranch || !agent} onPress={worktreeOnly}>Worktree only</Button>
+      <Button variant="ghost" size="sm" disabled={task.onOtherBranch || !agent || Boolean(project.orca)} onPress={worktreeOnly}>Worktree only</Button>
       <Button variant="ghost" size="sm" disabled={task.onOtherBranch} onPress={() => openTask(task)}>Open</Button>
     </Row>
     {!agent ? <Text muted size="xs">No accepted agents in the Agents setting.</Text> : null}
@@ -244,10 +274,11 @@ function TaskDetails({ task, board, options }: { task: Task; board: Board; optio
 }
 
 // A pressable row cannot hold controls, so Start stands beside it, not in it.
-function taskCard(task: Task, board: Board, options: PanelOptions) {
+function taskCard(task: Task, board: Board, options: PanelOptions, named: boolean) {
   const key = keyOf(task)
   const open = read(opened) === key
   const agent = agentFor(options)
+  const project = board.projects.find(item => item.key === task.project)!
   const toggle = () => {
     set(opened, open ? null : key)
     if (open) { set(feedback, null); set(openError, null) }
@@ -262,7 +293,7 @@ function taskCard(task: Task, board: Board, options: PanelOptions) {
   // The confirmation shows the spinner above its buttons; this is for when it is not on screen.
   const workHere = work?.key === key && work.root === board.root && !(open && result?.kind === 'confirm' && result.key === key)
   const blocked = read(waiting)
-  const summary = [task.id, isHigh(task) ? 'high' : null, ...task.labels, task.onOtherBranch ? 'other branch' : null].filter(Boolean).join(' · ')
+  const summary = [task.id, isHigh(task) ? 'high' : null, ...task.labels, task.onOtherBranch ? 'other branch' : null, project.orca === 'missing' ? 'not in Orca' : null].filter(Boolean).join(' · ')
   return <Box key={`${key}:card`} border radius="md" padding="xs" gap="sm">
     <Box direction="row" align="start">
       <Box grow minWidth={0}>
@@ -270,14 +301,14 @@ function taskCard(task: Task, board: Board, options: PanelOptions) {
         <List label={task.id}>
           <ListItem key={key} icon={open ? 'collapse' : 'next'} current={open} onPress={toggle}>
             <Text weight="medium">{task.title}</Text>
-            <Text muted size="xs">{summary}</Text>
+            <Text muted size="xs">{named ? <Text size="xs" weight="medium">{project.name}</Text> : null}{named ? ` · ${summary}` : summary}</Text>
           </ListItem>
         </List>
       </Box>
       {/* The one Start, here open or closed: a button that moves or is replaced loses focus.
           paddingX and the card's padding give it the inset the title has on the left. */}
       <Box shrink={false} paddingX="sm" paddingY="xs">
-        <Button key={`${key}:start`} variant={open ? 'solid' : 'outline'} tone="accent" size="sm" disabled={task.onOtherBranch || !agent} onPress={startHere}>Start</Button>
+        <Button key={`${key}:start`} variant={open && !project.orca ? 'solid' : 'outline'} tone="accent" size="sm" disabled={task.onOtherBranch || !agent || Boolean(project.orca)} onPress={startHere}>Start</Button>
       </Box>
     </Box>
     {open ? <Box key={`${key}:open`} paddingX="sm" paddingY="xs">
@@ -302,8 +333,13 @@ export default function Panel() {
   }
   const { board, options } = value
   const query = read(search)
-  const sections = statusSections(board, options.showDone)
-  const current = currentFilters(board, sections.flatMap(section => section.tasks))
+  const one = chosenProject(board, options)
+  // Everything below a chosen project sees a board of that project alone.
+  const view = one ? { ...board, projects: [one], tasks: board.tasks.filter(task => task.project === one.key) } : board
+  const named = Boolean(board.workspace) && !one
+  const sections = statusSections(view, options.showDone)
+  const current = currentFilters(view, sections.flatMap(section => section.tasks), named)
+  const unreadable = view.projects.filter(project => project.error)
   const shown = sections
     .map(section => ({ status: section.status, tasks: section.tasks.filter(task => matchesSearch(task, query) && matchesFilters(task, current.filters)) }))
     .filter(section => section.tasks.length)
@@ -315,13 +351,18 @@ export default function Panel() {
   })
   const total = shown.reduce((sum, section) => sum + section.tasks.length, 0)
   return <Stack gap="md">
+    {board.workspace ? <ProjectChoice board={board} options={options} value={one?.key ?? null} /> : null}
     <Input key="search" label="Search tasks" labelHidden type="search" placeholder="Search tasks" value={query} onChange={text => set(search, text)} />
     <FiltersPanel root={board.root} current={current} />
-    {shown.length ? null : sections.length
+    {unreadable.map(project => <Callout key={`${project.key}:unreadable`} tone="warning" title={`Could not read ${project.name}`}>
+      {`${project.error} The other projects are shown.`}
+    </Callout>)}
+    {shown.length || one?.error ? null : sections.length
       ? <EmptyState title="No matching tasks" description="Change the search or clear the filters." />
-      : <EmptyState title="No tasks to show" description={options.showDone ? 'This board has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} />}
+      : <EmptyState title="No tasks to show" description={one ? `This project has no ${options.showDone ? 'active' : 'open'} tasks.`
+        : options.showDone ? 'This board has no active tasks.' : 'Tasks in the last status are hidden unless Show done is enabled.'} />}
     {drawn.map(section => <Collapsible key={section.status} title={section.status} description={String(section.total)} defaultOpen>
-      <Stack gap="sm">{section.tasks.map(task => taskCard(task, board, options))}</Stack>
+      <Stack gap="sm">{section.tasks.map(task => taskCard(task, board, options, named))}</Stack>
     </Collapsible>)}
     {total > MAX_CARDS ? <Text muted size="xs">{`Showing ${MAX_CARDS} of ${total} tasks. Search or filter to see the others.`}</Text> : null}
   </Stack>

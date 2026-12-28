@@ -34,6 +34,13 @@
     ],
     "settings": [
       {
+        "key": "workspacePath",
+        "title": "Workspace folder",
+        "type": "string",
+        "default": "",
+        "description": "Folder of a Backlog.md workspace, absolute or starting with ~/. A repository without its own board shows it. Empty is off."
+      },
+      {
         "key": "backlogPath",
         "title": "Backlog CLI path",
         "type": "string",
@@ -59,7 +66,7 @@
         "title": "Start command",
         "type": "string",
         "default": "",
-        "description": "Empty makes Start create a worktree and give the agent the Start prompt. A command replaces that, and the prompt is not used. Commands support only {id}, {num}, {agent}; other braced placeholders are refused."
+        "description": "Empty makes Start create a worktree and give the agent the Start prompt. A command replaces that, and the prompt is not used. Commands support only {id}, {num}, {agent}, {project}; other braced placeholders are refused."
       },
       {
         "key": "startPrompt",

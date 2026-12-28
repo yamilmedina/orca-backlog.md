@@ -7,6 +7,12 @@ export type Project = {
   priorities: string[]
   types: string[]
   milestones: { id: string; title: string }[]
+  /** Why a workspace project cannot be read. None of its tasks are listed. */
+  error?: string
+  /** Every folder of a key that two folders give. */
+  folders?: string[]
+  /** Why a workspace project has no Orca repository to start in: none, two of this name, or one that another project matches too. */
+  orca?: 'missing' | { ambiguous: string } | { shared: string }
 }
 
 export type Task = {
@@ -26,7 +32,8 @@ export type Task = {
   onOtherBranch: boolean
 }
 
-export type Board = { root: string; projects: Project[]; tasks: Task[] }
+/** In a workspace, `root` is the workspace folder. */
+export type Board = { root: string; workspace?: true; projects: Project[]; tasks: Task[] }
 
 export type PluginSettings = {
   backlogPath: string
@@ -35,13 +42,20 @@ export type PluginSettings = {
   startCommand: string
   startPrompt: string
   agents: string
+  workspacePath: string
 }
 
 /** What the panel needs from the settings. */
-export type PanelOptions = { showDone: boolean; agents: string[] }
+export type PanelOptions = {
+  showDone: boolean
+  agents: string[]
+  /** In a workspace: the project that matches the focus, and a number that changes with the focus. */
+  focus?: { seq: number; project: string | null }
+}
 
 export type Problem =
-  | 'no-workspace' | 'no-backlog' | 'unsupported-layout' | 'cli-missing' | 'cli-error' | 'old-board' | 'old-version' | 'schema-error'
+  | 'no-workspace' | 'no-backlog' | 'unsupported-layout' | 'cli-missing' | 'cli-error' | 'old-board' | 'old-workspace' | 'old-version' | 'schema-error'
+  | 'workspace-error'
 
 export type Snapshot =
   | { state: 'loading' }

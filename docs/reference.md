@@ -12,6 +12,7 @@ Settings, access, and limits of the plugin. To install it and start a task, see 
 | `startCommand` | `""` | Empty makes **Start** create a worktree and give the agent `startPrompt`. A command replaces both. |
 | `startPrompt` | See [`orca-plugin.json`](../orca-plugin.json) | Prompt that **Start** gives the agent. |
 | `agents` | `"claude,codex"` | Comma-separated agent ids offered in the confirmation. |
+| `workspacePath` | `""` | Workspace folder, absolute or starting with `~/`. Empty is off. |
 
 ### `startPrompt` placeholders
 
@@ -19,9 +20,9 @@ Settings, access, and limits of the plugin. To install it and start a task, see 
 
 ### `startCommand` placeholders
 
-`{id}`, `{num}`, and `{agent}`. `{num}` is the id without its prefix. The plugin refuses any other placeholder in braces.
+`{id}`, `{num}`, `{agent}`, and `{project}`. `{num}` is the id without its prefix. `{project}` is the `--project` key of the task's project in a workspace, and empty in a single repository. The plugin refuses any other placeholder in braces.
 
-The command runs in a terminal in the project's main workspace. **Worktree only** ignores `startCommand` and creates a plain worktree.
+The command runs in a terminal in the project's main workspace. In a workspace, that is the Orca repository of the task's project. **Worktree only** ignores `startCommand` and creates a plain worktree.
 
 ### How the plugin finds `backlog`
 
@@ -53,17 +54,67 @@ The plugin is a `trusted-worker`. Its code runs in a Node.js process with your u
 - Task titles and other task text never reach a command line.
 - The plugin runs the CLI with `execFile` and fixed arguments, never with `shell: true`.
 - In `startCommand`, `{id}` is always a validated task id and `{agent}` is always an accepted agent id. The rest of the command is yours, so read it in the confirmation.
-- The panel names a task by id. The worker refuses an id that is not on the board it holds.
+- The panel names a task by project and id. The worker refuses one that is not on the board it holds.
+- In a workspace, `{project}` is always a slug: letters, digits, `.`, `_` and `-`, or `.` for the workspace root. The plugin refuses to start a task of a project with another key.
 
 ## Tasks and statuses
 
-- The panel reads one board at a time.
+- The panel reads one board at a time: a repository's, or a workspace's.
 - The last configured status counts as done, whatever its name.
 - If a task's status differs from a configured status only in case, the plugin treats them as the same status.
 - Tasks that exist only on another branch are listed with their actions disabled.
 - The plugin never changes a task's status. The agent does.
 - A status changed in a worktree shows on the original checkout's board within seconds, before any commit or merge. The CLI reads other worktrees and branches when `check_active_branches` is on, which is the default. This was tested with 2.1.1. The task file in the original checkout changes only after a merge.
 - **Start** and **Worktree only** create the worktree from your project's default base. A task that is not committed there is not in the new worktree.
+
+## Workspaces
+
+### Which board
+
+A focused folder whose own `config.yml` has a non-empty `projects` list shows that workspace. Without `backlog_data_version`, one of the listed folders must also have a board, because a 1.x board may have a `projects` list of names. Any other folder with its own board shows that board. A folder without one shows `workspacePath`, if set.
+
+### Which project is chosen
+
+On every focus change the panel chooses the first of these, else **All projects**:
+
+1. The project whose folder holds the focused folder. The deepest wins.
+2. The project whose folder holds the focused workspace's Orca repository.
+3. The project whose key, or else whose `project_name`, is the Orca repository's name, ignoring case.
+
+The workspace root, `.`, is listed only when it has tasks, and is never chosen this way. Focusing the workspace folder shows **All projects**. Your own choice holds until the focus changes, and is not stored.
+
+### The Orca repository of a project
+
+The first of these, ignoring case, on this computer only:
+
+1. The repository in the project's folder.
+2. The one named like the project's key.
+3. The one named like its `project_name`.
+
+A match by name never takes the workspace folder's own repository, or one inside another project's folder. If your code is there, the card says **not in Orca**: move the code, or keep the board in the code's repository. If two projects would take the same repository by name, the one whose key matches gets it. Otherwise neither does. The worker looks again when you prepare and when you confirm. The list on screen is read again on every focus change.
+
+### Keys and folders
+
+- A project's key is its folder name. When two folders have the same one, the panel shows one entry that cannot be read, and leaves out the tasks of both.
+- A project may be outside the workspace folder, or a link to a folder elsewhere. **Open** uses the closest Orca workspace that holds the task's file.
+
+### The Start prompt
+
+The agent works in the code repository, where the board is not. Before your `startPrompt`, the plugin says so and gives the command that reads the task, for example:
+
+```sh
+cd '/path/to/workspace' && backlog --project flower-shop task view TASK-1 --plain
+```
+
+It also says that every `backlog` command must run there with `--project`, including commands that `startPrompt` names. `{path}` and the path in the task metadata are relative to the workspace folder.
+
+### Limits
+
+- The plugin reads the workspace only if the root `config.yml` has `backlog_data_version`, and checks it again before **Start** and **Worktree only**. A project without the key shows as **needs an upgrade** and its tasks are left out: `backlog --project <key>` would convert it.
+- A project folder that appears after being missing, and a board that appears in a focused repository that had none, show after the next focus change.
+- A project folder renamed or removed while the panel is open shows as missing only after the next focus change.
+- The project list is read again when the root `config.yml` changes.
+- The agent must find `backlog` on its own `PATH`.
 
 ## Go to agent and Go to worktree
 

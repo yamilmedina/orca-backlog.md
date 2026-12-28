@@ -71,3 +71,17 @@ test('takes a status that differs only in case as the configured one, also for t
   assert.equal(counterText(sample, ''), '1 In Review')
   assert.equal(counterText(sample, 'TO DO'), '2 TO DO')
 })
+
+test('counts a workspace without the projects that cannot be read', () => {
+  const projects = [project({ key: 'a' }), project({ key: 'b', statuses: [], error: 'It needs an upgrade.' })]
+  assert.equal(counterText(board([task('TASK-1', { project: 'a', status: 'In Review' })], projects), ''), '1 In Review')
+})
+
+test('keeps milestones of the same id apart by project, and names the project when asked', () => {
+  const projects = [project({ key: 'a', name: 'flower-shop' }), project({ key: 'b', name: 'book-shop', milestones: [{ id: 'm-0', title: 'Spring' }] })]
+  const tasks = [task('TASK-1', { project: 'a', milestone: 'm-0' }), task('TASK-1', { project: 'b', milestone: 'm-0' })]
+  const choices = filterChoices(board(tasks, projects), tasks, true)
+  assert.deepEqual(choices.fields[0]!.options, [{ value: 'v:a/m-0', label: 'flower-shop: Public beta' }, { value: 'v:b/m-0', label: 'book-shop: Spring' }])
+  assert.deepEqual(tasks.filter(item => matchesFilters(item, { ...NO_FILTERS, milestone: 'v:b/m-0' })).map(item => item.project), ['b'])
+  assert.deepEqual(filterChoices(board([tasks[1]!], [projects[1]!]), [tasks[1]!]).fields[0]!.options, [{ value: 'v:b/m-0', label: 'Spring' }])
+})

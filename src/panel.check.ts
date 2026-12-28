@@ -3,7 +3,7 @@
 import { defineCheck } from 'orca/testing'
 import { set } from 'orca'
 import { feedback, opened, running, snapshot as shownSnapshot, waiting, type Feedback } from './panel.tsx'
-import { board, preview, problems, ready, task } from './panel-data.ts'
+import { board, preview, problems, ready, task, workspace, workspaceProjects, workspaceTasks } from './panel-data.ts'
 import type { Snapshot } from './protocol.ts'
 
 // A long title, high priority, labels and a task from another branch, at the top of the list.
@@ -55,7 +55,26 @@ export const openCards = {
   failed: showing('TASK-12', { key: '/TASK-12', kind: 'error', title: 'Could not create the worktree', message: 'A worktree named task-12 already exists.' })
 }
 
+// The panel drops the open card when another board arrives, so the workspace is the one shown first.
+const opening = (value: Snapshot, key: string) => ({ requests: { 'tasks.get': () => {
+  set(shownSnapshot, value)
+  set(opened, key)
+  return value
+} } })
+const [flowers, books, bikes] = workspaceProjects
+export const workspaces = {
+  workspaceAll: snapshot(workspace()),
+  workspaceOne: snapshot(workspace({ chosen: 'flower-shop' })),
+  workspaceNotInOrca: opening(workspace({ projects: [flowers!, books!, { ...bikes!, orca: 'missing' }] }), 'bike-repair/TASK-1'),
+  workspaceUnreadable: snapshot(workspace({
+    projects: [flowers!, books!, { ...bikes!, statuses: [], error: 'Its folder is missing.' }],
+    tasks: workspaceTasks.filter(item => item.project !== 'bike-repair')
+  })),
+  workspaceEmpty: snapshot(workspace({ chosen: 'bike-repair', tasks: workspaceTasks.filter(item => item.project !== 'bike-repair') }))
+}
+
 export default defineCheck({
+  ...workspaces,
   mixedList: snapshot(mixed),
   showDone: snapshot(ready({}, { showDone: true })),
   ...openCards,
