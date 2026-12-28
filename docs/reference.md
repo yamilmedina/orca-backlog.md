@@ -44,7 +44,7 @@ The plugin is a `trusted-worker`. Its code runs in a Node.js process with your u
 | `storage:own` | Remembers the search text, filters, and chosen agent. |
 | `workspace:read` | Finds the focused workspace and its project, and notices when focus changes. |
 | `settings:own` | Reads its own settings. |
-| `workspace:write` | Opens a task's file in the editor. Switches to an agent or a worktree when you press **Go to agent** or **Go to worktree**. |
+| `workspace:write` | Opens a task's file in the editor, and switches to the workspace that holds it. Switches to an agent or a worktree when you press **Go to agent** or **Go to worktree**. |
 | `workspace:create` | Creates a worktree for a task, after you confirm. |
 | `agent:launch` | Starts the agent you chose in that worktree. |
 | `terminal:send` | Runs your `startCommand`, if you set one, after you confirm. |
@@ -96,7 +96,7 @@ A match by name never takes the workspace folder's own repository, or one inside
 ### Keys and folders
 
 - A project's key is its folder name. When two folders have the same one, the panel shows one entry that cannot be read, and leaves out the tasks of both.
-- A project may be outside the workspace folder, or a link to a folder elsewhere. **Open** uses the closest Orca workspace that holds the task's file.
+- A project may be outside the workspace folder, or a link to a folder elsewhere. **Open** uses the closest Orca workspace that holds the task's file, and switches to it.
 
 ### The Start prompt
 

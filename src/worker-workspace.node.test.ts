@@ -185,6 +185,9 @@ test('opens the task file through the Orca workspace that holds the workspace fo
   await run.fake.request('tasks.open', task('flower-shop'))
   const file = (project: string) => ({ workspaceId: 'space', path: join(project, 'backlog', 'tasks', 'task-1 - a.md') })
   assert.deepEqual(run.fake.calls.filter(call => call.method === 'editor.open').map(call => call.params), [file('book-shop'), file('flower-shop')])
+  // A tab in a workspace that is not on screen would look as if nothing happened. The first task was opened there.
+  assert.deepEqual(run.fake.calls.filter(call => ['editor.open', 'workspace.open'].includes(call.method)).map(call => call.method), ['editor.open', 'editor.open', 'workspace.open'])
+  assert.deepEqual(run.fake.calls.at(-1), { method: 'workspace.open', params: { workspaceId: 'space' } })
 })
 
 test('says to add the workspace folder to Orca when no workspace holds it', async () => {

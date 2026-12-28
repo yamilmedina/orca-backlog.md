@@ -191,7 +191,10 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
         path = relative(holder.path, file)
       }
       if (token !== generation) throw new Error('Focused workspace changed before opening the task.')
+      const elsewhere = workspaceId !== focused
       await orca.host.call('editor.open', { workspaceId, path })
+      // Orca opens the tab without showing its workspace.
+      if (elsewhere && orca.host.has('workspace.open')) await orca.host.call('workspace.open', { workspaceId })
       return { opened: true as const }
     }),
     orca.panels.handle('tasks.prepare', async input => {
