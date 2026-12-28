@@ -21,6 +21,35 @@ export async function fakeRepo(...tasks: object[]): Promise<string> {
   return root
 }
 
+/** What `workspace list --json` prints: the root, then one row per project, `id` being the folder. */
+export const workspaceList = (root: string, ...projects: (string | { id: string; name?: string; error?: string })[]) => JSON.stringify({
+  schemaVersion: 3, kind: 'workspace-list',
+  projects: [{ id: '.', name: 'Shops', path: root, isSuperproject: true }, ...projects.map(item => {
+    const { id, name = id, ...rest } = typeof item === 'string' ? { id: item } : item
+    return { id, name, path: join(root, id), ...rest }
+  })]
+})
+
+/** A board in `root`, with a file for each of the ids. */
+export async function fakeBoard(root: string, config = 'backlog_data_version: 1\nstatuses: ["To Do", "Done"]\n', ids = ['task-1']): Promise<string> {
+  await mkdir(join(root, 'backlog/tasks'), { recursive: true })
+  await writeFile(join(root, 'backlog/config.yml'), config)
+  for (const id of ids) await writeFile(join(root, `backlog/tasks/${id} - a.md`), 'x')
+  return root
+}
+
+export const workspaceConfig = 'backlog_data_version: 1\nproject_name: "Shops"\nstatuses: ["To Do", "Done"]\nprojects: ["./flower-shop", "./book-shop"]\n'
+
+/** A made-up workspace of two projects that both have TASK-1. */
+export async function fakeWorkspace(): Promise<string> {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'backlog-space-')))
+  await fakeBoard(root, workspaceConfig, [])
+  for (const key of ['flower-shop', 'book-shop']) await fakeBoard(join(root, key))
+  await writeFile(join(root, 'workspace.json'), workspaceList(root, 'flower-shop', 'book-shop'))
+  await writeFile(join(root, 'list.json'), list(listed('TASK-1', { project: 'flower-shop' }), listed('TASK-1', { project: 'book-shop' })))
+  return root
+}
+
 export function fakeOrca(roots: Record<string, string>) {
   let focus = Object.keys(roots)[0]
   let settings: Record<string, unknown> = { backlogPath: cli }

@@ -10,7 +10,10 @@ const WATCH_ARGS = ['task', 'list', '--json', '--watch']
 const MAX_BUFFER = 16 * 1024 * 1024
 
 /** A task as the CLI reports it, before the board adds where it lives. */
-export type ListedTask = Omit<Task, 'project' | 'onOtherBranch'>
+export type ListedTask = Omit<Task, 'project' | 'onOtherBranch'> & { project?: string }
+
+/** A project of a workspace, as `workspace list` reports it. `id` is its `--project` key. */
+export type ListedProject = { id: string; name: string; path: string; error?: string }
 
 // Injectable discovery boundaries keep tests independent of the user's installed CLIs.
 export type Discovery = {
@@ -114,6 +117,8 @@ function parseTask(value: unknown): ListedTask {
   // Optional fields may be missing or of another type: keep what is valid.
   return {
     id, title, status, labels,
+    // Only a workspace list has one.
+    ...(typeof value.project === 'string' ? { project: value.project } : {}),
     milestone: text(value.milestone),
     priority: text(value.priority),
     type: text(value.type),
@@ -124,11 +129,33 @@ function parseTask(value: unknown): ListedTask {
   }
 }
 
-export function parseTaskList(value: unknown): ListedTask[] {
-  if (!isObject(value)) throw new Error('Expected a Backlog task-list response.')
+function parseResponse(value: unknown, kind: string, field: string): unknown[] {
+  const fail = () => new Error(`Expected a Backlog ${kind} response.`)
+  if (!isObject(value)) throw fail()
   if (value.schemaVersion !== 3) throw new SchemaError(value.schemaVersion)
-  if (value.kind !== 'task-list' || !Array.isArray(value.tasks)) throw new Error('Expected a Backlog task-list response.')
-  return value.tasks.map(parseTask)
+  const list = value[field]
+  if (value.kind !== kind || !Array.isArray(list)) throw fail()
+  return list
+}
+
+export const parseTaskList = (value: unknown): ListedTask[] => parseResponse(value, 'task-list', 'tasks').map(parseTask)
+
+export function parseWorkspaceList(value: unknown): ListedProject[] {
+  return parseResponse(value, 'workspace-list', 'projects').map(item => {
+    if (!isObject(item) || typeof item.id !== 'string' || typeof item.path !== 'string') throw new Error('Invalid Backlog workspace list.')
+    return { id: item.id, name: text(item.name) ?? item.id, path: item.path, ...(typeof item.error === 'string' ? { error: item.error } : {}) }
+  })
+}
+
+export function listProjects(binary: string, root: string): Promise<ListedProject[]> {
+  return new Promise((resolve, reject) => {
+    execFile(binary, ['workspace', 'list', '--json'], { cwd: root, timeout: 10_000, maxBuffer: MAX_BUFFER }, (error, stdout) => {
+      try {
+        if (error) throw error
+        resolve(parseWorkspaceList(JSON.parse(stdout)))
+      } catch (failure) { reject(failure) }
+    })
+  })
 }
 
 /**

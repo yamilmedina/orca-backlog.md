@@ -1,8 +1,8 @@
 import { assert, hostError, mockHost, mount, test, type MockRequests } from 'orca/testing'
 import { setTimeout as delay } from 'node:timers/promises'
 import * as panel from './panel.tsx'
-import scenarios, { openCards } from './panel.check.ts'
-import { board, preview, problems, ready, task } from './panel-data.ts'
+import scenarios, { openCards, workspaces } from './panel.check.ts'
+import { board, preview, problems, ready, task, workspace, workspaceProjects, workspaceTasks } from './panel-data.ts'
 import type { Snapshot } from './protocol.ts'
 
 type View = Awaited<ReturnType<typeof mount>>
@@ -743,4 +743,116 @@ test('says what to run for a 1.x board and for an old CLI, with nothing to press
   assert.ok(!drawn().includes('task list --plain'))
   assert.equal(view.findAll({ type: 'Button' }).length, 0)
   await clean(view)
+})
+
+const picker = (view: View) => view.find({ type: 'Select', label: 'Project' })
+const choices = (view: View) => (picker(view)!.props.options as { label: string }[]).map(option => option.label)
+const choose = (view: View, value: string) => view.select({ type: 'Select', label: 'Project' }, value)
+const shopRow = (key: string) => ({ type: 'ListItem', testId: key })
+const shopStart = (key: string) => ({ type: 'Button', testId: `${key}:start` })
+
+test('offers the projects of a workspace above Search, with their open tasks', async () => {
+  const view = await draw(workspace())
+  assert.equal(picker(view)!.props.labelHidden, true)
+  assert.equal(picker(view)!.props.value, 'all')
+  assert.deepEqual(choices(view), ['All projects (7)', 'flower-shop (3)', 'book-shop (2)', 'bike-repair (2)'])
+  await publish(view, workspace({ showDone: true, tasks: workspaceTasks.filter(item => item.project !== 'bike-repair') }))
+  assert.deepEqual(choices(view), ['All projects (6)', 'flower-shop (3)', 'book-shop (3)', 'bike-repair (0)'])
+  await publish(view, ready())
+  assert.equal(picker(view), null)
+  await clean(view)
+})
+
+test('names the project on each card with All projects, and not with one', async () => {
+  const view = await draw(workspace())
+  assert.equal(view.find(shopRow('flower-shop/TASK-1'))!.text, 'Add a spring bouquet page flower-shop · TASK-1 · high · shop')
+  assert.equal(view.find({ type: 'Text', text: 'flower-shop' })!.props.muted, undefined)
+  await choose(view, 'p:book-shop')
+  assert.deepEqual(rows(view), ['book-shop/TASK-1', 'book-shop/TASK-2'])
+  assert.equal(view.find(shopRow('book-shop/TASK-1'))!.text, 'List signed copies on their own shelf TASK-1 · high')
+  await clean(view)
+})
+
+test('follows the project of the focus, and keeps a choice until the focus changes', async () => {
+  const view = await draw(workspace({ chosen: 'flower-shop' }))
+  assert.equal(picker(view)!.props.value, 'p:flower-shop')
+  await choose(view, 'all')
+  await publish(view, workspace({ chosen: 'flower-shop' }))
+  assert.equal(picker(view)!.props.value, 'all')
+  await publish(view, workspace({ chosen: 'book-shop', seq: 2 }))
+  assert.equal(picker(view)!.props.value, 'p:book-shop')
+  assert.equal(view.host.callsOf('storage.set').length, 0)
+  await clean(view)
+})
+
+test('keeps two TASK-1 apart', async () => {
+  const view = await draw(workspace(), { 'tasks.prepare': preview() })
+  await view.press(shopRow('book-shop/TASK-1'))
+  assert.equal(view.findAll({ type: 'Box' }).filter(item => item.key?.endsWith(':open')).length, 1)
+  assert.equal(view.find(shopRow('flower-shop/TASK-1'))!.props.current, false)
+  await view.press(shopStart('flower-shop/TASK-1'))
+  assert.deepEqual(inputs(view, 'tasks.prepare'), [{ project: 'flower-shop', id: 'TASK-1', agent: 'claude', action: 'start' }])
+  assert.equal(view.findAll({ type: 'Text', text: 'Start this task?' }).length, 1)
+  assert.ok(view.find({ type: 'Box', testId: 'flower-shop/TASK-1:open' }))
+  await clean(view)
+})
+
+test('turns Start and Worktree only off for a project without one Orca repository, and says why', async () => {
+  const [flowers, books, bikes] = workspaceProjects
+  const view = await draw(workspace({ projects: [flowers!, { ...books!, orca: { ambiguous: 'Book-Shop' } }, { ...bikes!, orca: 'missing' }] }))
+  assert.match(view.find(shopRow('bike-repair/TASK-1'))!.text, /· not in Orca$/)
+  assert.ok(!view.find(shopRow('book-shop/TASK-1'))!.text.includes('not in Orca'))
+  for (const [key, message] of [
+    ['bike-repair/TASK-1', /Add bike-repair to Orca.*no repository for this project, so there is nowhere to create a worktree\./],
+    ['book-shop/TASK-1', /More than one Orca repository is named Book-Shop/]
+  ] as const) {
+    assert.equal(view.find(shopStart(key))!.disabled, true)
+    await view.press(shopRow(key))
+    assert.equal(view.find(shopStart(key))!.props.variant, 'outline')
+    assert.ok(view.find({ type: 'Callout', text: message }))
+    assert.equal(view.find(button('Worktree only'))!.disabled, true)
+    assert.equal(view.find(button('Open'))!.disabled, false)
+  }
+  await clean(view)
+})
+
+test('warns about a project that cannot be read, marks it in the choice and keeps the others', async () => {
+  const view = await draw(scenarios.workspaceUnreadable.requests['tasks.get'] as Snapshot)
+  const warning = { type: 'Callout', text: /Could not read bike-repair.*Its folder is missing\. The other projects are shown\./ }
+  assert.ok(view.find(warning))
+  assert.equal(choices(view).at(-1), 'bike-repair (cannot be read)')
+  assert.equal(rows(view).length, 5)
+  await choose(view, 'p:flower-shop')
+  assert.equal(view.find(warning), null)
+  await choose(view, 'p:bike-repair')
+  assert.ok(view.find(warning))
+  assert.equal(view.find({ type: 'EmptyState' }), null)
+  await clean(view)
+})
+
+test('says that a chosen project has nothing to do', async () => {
+  const view = await draw(scenarios.workspaceEmpty.requests['tasks.get'] as Snapshot)
+  const empty = view.find({ type: 'EmptyState' })!
+  assert.equal(empty.props.title, 'No tasks to show')
+  assert.equal(empty.props.description, 'This project has no open tasks.')
+  await clean(view)
+})
+
+test('names the project of a milestone with All projects only', async () => {
+  const view = await draw(workspace())
+  const milestones = () => (view.find({ type: 'Select', label: 'Milestone' })!.props.options as { label: string }[]).map(option => option.label)
+  await view.toggle({ type: 'Collapsible', label: 'Filters' })
+  assert.deepEqual(milestones(), ['All', 'bike-repair: Online booking', 'flower-shop: Spring opening', 'None'])
+  await choose(view, 'p:flower-shop')
+  assert.deepEqual(milestones(), ['All', 'Spring opening', 'None'])
+  await clean(view)
+})
+
+test('draws every workspace scenario', async () => {
+  for (const [name, scenario] of Object.entries(workspaces)) {
+    assert.equal(scenarios[name as keyof typeof workspaces], scenario)
+    const view = await mount(panel, { host: mockHost({ requests: scenario.requests }) })
+    assert.ok(view.find({ type: 'Select', label: 'Project' }), name)
+    await clean(view)
+  }
 })

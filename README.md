@@ -22,7 +22,23 @@
 - **Follow the work.** When an agent changes a status in its worktree, your main board shows the change before any commit or merge.
 - **Keep count.** The status bar shows how many tasks have one status. You choose the status.
 
-Each repository shows its own board. The panel switches when you focus another repository.
+Each repository shows its own board. The panel switches when you focus another repository. Repositories without a board of their own can show a shared [workspace](#workspaces).
+
+## Workspaces
+
+A Backlog.md workspace keeps the tasks of several projects in one folder, apart from the code. The panel shows them together.
+
+<!-- Picture: the workspace panel. -->
+
+Set **Workspace folder** (`workspacePath`) to that folder, as an absolute path or one that starts with `~/`. Then:
+
+- A repository without its own board shows the workspace. So does the workspace folder itself. A repository with its own board shows that board, as before.
+- A list above **Search** offers **All projects** and each project, with its number of open tasks. With **All projects**, each card starts with the project name.
+- When you focus another workspace in Orca, the panel chooses the project that matches it: the folder you are in, else its Orca repository's folder, else its Orca repository's name. The status bar counts that project.
+- **Start** and **Worktree only** create the worktree in the Orca repository of the task's project, whatever you have focused. The agent is told where the workspace is.
+- **Open** needs the workspace folder, or a folder above it, in Orca.
+
+A project finds its Orca repository by its folder. If your code is elsewhere, give the Orca repository the same name as the project's folder or its `project_name`. Case does not matter. Without that repository, the card says **not in Orca**.
 
 ## Before you install
 
@@ -32,7 +48,7 @@ You need:
 
 - Orca 1.4.259 or newer.
 - Backlog.md 2.1 or newer. The plugin is tested with 2.1.1.
-- A local repository with its board in `backlog/` or `.backlog/`, and `config.yml` inside that folder.
+- A local repository with its board in `backlog/` or `.backlog/`, and `config.yml` inside that folder, or a local [workspace](#workspaces).
 
 Remote (SSH) workspaces, custom board folders, and a root `backlog.config.yml` are not supported.
 
@@ -104,6 +120,7 @@ You can change these settings of the plugin in Orca:
 | Count a different status in the status bar | `counterStatus` |
 | Show finished tasks | `showDone` |
 | Use a specific Backlog.md executable | `backlogPath` |
+| Show a workspace | `workspacePath` |
 
 The [reference](docs/reference.md) lists the defaults, the placeholders, and the limits.
 
@@ -115,6 +132,11 @@ The [reference](docs/reference.md) lists the defaults, the placeholders, and the
 | **Backlog.md 2.1 or newer is needed** | The plugin found an older `backlog`. Update it, or set `backlogPath` to a newer one. After an update, focus another repository and come back. |
 | **This board needs an upgrade** | The board is still in the 1.x format. See [If your board comes from Backlog.md 1.x](#if-your-board-comes-from-backlogmd-1x). |
 | **Start** is disabled on one task | The task exists only on another branch, so this checkout has no file for it. |
+| **Workspace folder not usable** | `workspacePath` is not an absolute or `~/` path, is not there, or is not a workspace. The message says which. |
+| **Could not read** a project | Its folder or board is missing, or the board is in the 1.x format. Upgrade it as above, in that project's folder. The other projects still show. |
+| **not in Orca** on a card | No Orca repository has the project's folder or name. Add it to Orca, then focus another repository. |
+| **More than one Orca repository is named** | Two repositories match the project's name. Rename one. |
+| **Add the workspace folder to Orca to open its tasks** | **Open** works through an Orca workspace that holds the folder. |
 | A task is missing in the new worktree | The task is not committed on your project's default base branch. |
 
 ## Develop

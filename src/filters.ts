@@ -28,7 +28,7 @@ export function counterText(board: Board, setting: string): string {
     const project = projectOf(board, task)
     return project && !task.archived && sameStatus(task.status, counterStatus(project, setting))
   }).length
-  const names = new Set(board.projects.map(project => counterStatus(project, setting)))
+  const names = new Set(board.projects.filter(project => !project.error).map(project => counterStatus(project, setting)))
   return `${total} ${names.size === 1 ? [...names][0] : 'tasks'}`
 }
 
@@ -55,18 +55,23 @@ export type Choices = { fields: FieldChoices[]; ready: boolean }
 // Priorities and types are compared ignoring case; everything else is exact.
 const normal = (field: Field, value: string) => field === 'priority' || field === 'type' ? value.toLowerCase() : value
 
+// Every project of a workspace numbers its own milestones, so theirs carry the key.
+const milestoneOf = (project: string | null, id: string) => project === null ? id : `${project}/${id}`
+
 function valuesOf(task: Task, field: Field): string[] {
+  if (field === 'milestone') return task.milestone ? [milestoneOf(task.project, task.milestone)] : []
   if (field === 'label') return task.labels
   if (field === 'assignee') return task.assignees
   const value = task[field]
   return value ? [value] : []
 }
 
-/** The filters worth offering for `tasks`, the ones the panel can show. */
-export function filterChoices(board: Board, tasks: Task[]): Choices {
+/** The filters worth offering for `tasks`, the ones the panel can show. `nameProjects` puts the project before a milestone. */
+export function filterChoices(board: Board, tasks: Task[], nameProjects = false): Choices {
   const configured = (field: Field) => field === 'priority' ? board.projects.flatMap(project => project.priorities) :
     field === 'type' ? board.projects.flatMap(project => project.types) : []
-  const titles = new Map(board.projects.flatMap(project => project.milestones.map(item => [item.id, item.title])))
+  const titles = new Map(board.projects.flatMap(project => project.milestones.map(item =>
+    [milestoneOf(project.key, item.id), nameProjects ? `${project.name}: ${item.title}` : item.title])))
   const fields: FieldChoices[] = []
   for (const field of FIELDS) {
     // Maps each comparable value to the first spelling seen.

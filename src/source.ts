@@ -1,9 +1,10 @@
-// Turns one repository into Board snapshots: the CLI's tasks plus what only the folder knows.
+// Turns one board, of a repository or a workspace, into Board snapshots: the CLI's tasks plus what only the folders know.
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isUpgraded, locateBoard, readProject, taskFileIds, watchBoard } from './board.ts'
-import { resolveBacklog, SchemaError, watchTasks, type Discovery, type ListedTask } from './cli.ts'
-import type { Board, Problem, Project } from './protocol.ts'
+import { listProjects, resolveBacklog, SchemaError, watchTasks, type Discovery, type ListedProject, type ListedTask } from './cli.ts'
+import type { Board, Problem, Project, Task } from './protocol.ts'
+import { readProjects } from './workspace.ts'
 
 export type SourceState =
   | { state: 'loading' }
@@ -23,6 +24,8 @@ const UNSUPPORTED = 'This board keeps its configuration in backlog.config.yml (a
  * replaced, or a failed read is worth retrying: close this source and open another.
  */
 export async function openSource(root: string, options: {
+  /** The board in `root` is a workspace: it lists the tasks of several projects. */
+  workspace?: boolean
   backlogPath: string
   io?: Discovery
   /** How long a watch must stay up to count as working. Tests shorten it. */
@@ -35,7 +38,12 @@ export async function openSource(root: string, options: {
   let failed = false
   let stopCli: (() => Promise<void>) | undefined
   let tasks: ListedTask[] | undefined
-  let project: Project | undefined
+  let projects: Project[] = []
+  // The workspace list, and the root config it was read with.
+  let listed: ListedProject[] | undefined
+  let listedWith: string | undefined
+  let binary: string | null = null
+  const watched = new Map<string, () => void>()
   let startedWith: string | undefined
   let last = ''
   let reopened = 0
@@ -59,17 +67,63 @@ export async function openSource(root: string, options: {
     failed = true
     emit({ state, message })
   }
+  // The files of each project that can be read say which tasks are in this checkout.
+  const boardTasks = async (): Promise<Task[]> => {
+    const here = new Map(await Promise.all(projects.filter(item => !item.error).map(async item => {
+      const location = await locateBoard(item.path)
+      return [item.key, location.kind === 'board' ? await taskFileIds(item.path, location.folder) : new Set<string>()] as const
+    })))
+    return tasks!.flatMap(task => {
+      const key = options.workspace ? task.project ?? null : null
+      const ids = here.get(key)
+      return ids ? [{ ...task, project: key, onOtherBranch: !ids.has(task.id.toLowerCase()) }] : []
+    })
+  }
   const publish = async () => {
-    if (failed || !tasks || !project) return
-    const here = await taskFileIds(root, folder!)
+    if (failed || !tasks || !projects.length) return
+    const shown = await boardTasks()
     if (failed) return
-    emit({ state: 'ready', board: { root, projects: [project], tasks: tasks.map(task => ({ ...task, project: null, onOtherBranch: !here.has(task.id.toLowerCase()) })) } })
+    // The root is only a project of its own when it has tasks.
+    const named = projects.filter(item => item.key !== '.' || shown.some(task => task.project === '.'))
+    emit({ state: 'ready', board: { root, ...(options.workspace ? { workspace: true as const } : {}), projects: named, tasks: shown } })
   }
   const then = (step: () => Promise<void>) => {
     queue = queue.then(() => closed ? undefined : step()).catch(error => fail('cli-error', `Could not read Backlog.md: ${String(error)}`))
   }
   // A config that is half written keeps the last good one.
-  const reread = async () => { project = await readProject(root, folder!).catch(() => project) }
+  const reread = async () => {
+    if (!options.workspace) {
+      const next = await readProject(root, folder!).catch(() => projects[0])
+      projects = next ? [next] : []
+      return
+    }
+    // The list comes from the CLI, so it is asked for only after a change to the root config.
+    const now = await config()
+    if (now === undefined || !isUpgraded(now)) return
+    if (now !== listedWith) {
+      // After a first list, a failed one keeps it: the next change to the config asks again.
+      try {
+        listed = await listProjects(binary!, root)
+        listedWith = now
+      } catch (error) { if (!listed) throw error }
+    }
+    projects = await readProjects(listed!, projects)
+    await watchProjects()
+  }
+  // The root watch does not see a project's config, milestones or files being replaced.
+  const watchProjects = async () => {
+    const paths = new Set(listed!.filter(item => item.error === undefined && item.path !== root).map(item => item.path))
+    for (const [path, stop] of watched) if (!paths.has(path)) { stop(); watched.delete(path) }
+    const reload = () => then(async () => {
+      await reread()
+      await publish()
+    })
+    for (const path of paths) {
+      if (watched.has(path) || closed) continue
+      // A board that appears or vanishes ends its watcher, so the next read opens a new one.
+      watched.set(path, await watchBoard(path, await locateBoard(path), { onData: reload, onLayout: () => { watched.delete(path); reload() } }))
+    }
+  }
   const closeWatcher = await watchBoard(root, location, {
     onLayout: restart,
     onData: () => then(async () => {
@@ -81,7 +135,8 @@ export async function openSource(root: string, options: {
       // A branch switch can bring the 1.x config back. The next source refuses to start on it.
       const now = await config()
       if (stopCli && now !== undefined && !isUpgraded(now)) return restart()
-      await reread()
+      // A workspace's first read follows its first task list, which has checked the CLI's version.
+      if (!options.workspace || projects.length) await reread()
       await publish()
     })
   })
@@ -89,6 +144,7 @@ export async function openSource(root: string, options: {
     closed = true
     closeWatcher()
     await queue
+    for (const stop of watched.values()) stop()
     clearTimeout(reopening)
     await stopCli?.()
   }
@@ -99,14 +155,19 @@ export async function openSource(root: string, options: {
     startedWith = await config()
     if (closed) return
     if (startedWith === undefined) return fail('cli-error', `Could not read ${folder}/config.yml, so Backlog.md was not started.`)
-    if (!isUpgraded(startedWith)) return fail('old-board', 'It uses the Backlog.md 1.x format. The plugin needs Backlog.md 2.1 or newer.')
+    if (!isUpgraded(startedWith)) return fail('old-board', options.workspace
+      ? 'The workspace folder uses the Backlog.md 1.x format. The plugin needs Backlog.md 2.1 or newer.'
+      : 'It uses the Backlog.md 1.x format. The plugin needs Backlog.md 2.1 or newer.')
     const startedAt = Date.now()
     try {
       stopCli = watchTasks(binary, root, {
         onTasks: next => then(async () => {
           tasks = next
           // Without a config that reads, this throws and says why.
-          project ??= await readProject(root, folder!)
+          if (!projects.length) {
+            if (options.workspace) await reread()
+            else projects = [await readProject(root, folder!)]
+          }
           await publish()
         }),
         onError: error => then(async () => {
@@ -131,10 +192,11 @@ export async function openSource(root: string, options: {
   else {
     // A later change to the config is the cue to try a failed read again.
     startedWith = await config()
-    const binary = await resolveBacklog(options.backlogPath, options.io)
+    binary = await resolveBacklog(options.backlogPath, options.io)
     if (!binary) fail('cli-missing', 'Backlog CLI not found. Install Backlog.md 2.1 or newer or set backlogPath to its executable.')
     else {
-      await reread()
+      // A workspace waits for the first task list: an older CLI is then reported as such.
+      if (!options.workspace) await reread()
       await watchCli(binary)
     }
   }
