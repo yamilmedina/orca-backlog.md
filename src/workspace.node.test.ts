@@ -130,6 +130,18 @@ test('follows a change to a project config', async () => {
   assert.equal(tasks(latest()).length, 2)
 })
 
+test('keeps the last good read of a project config only for the same folder', async () => {
+  const root = await workspace()
+  const latest = await open(root)
+  await until(isReady(latest))
+  await fakeBoard(join(root, 'libs/book-shop'), 'backlog_data_version: 1\n')
+  await writeFile(join(root, 'workspace.json'), workspaceList(root, 'flower-shop', { id: 'book-shop', path: join(root, 'libs/book-shop') }))
+  await writeFile(join(root, 'backlog/config.yml'), `${workspaceConfig}# moved\n`)
+  await until(() => board(latest()).projects[1].error === 'Its config.yml could not be read.')
+  assert.equal(board(latest()).projects[1].path, join(root, 'libs/book-shop'))
+  assert.deepEqual(tasks(latest()), [['flower-shop', 'TASK-1', false]])
+})
+
 test('takes the workspace folder only as an absolute path or one under ~/', () => {
   assert.equal(workspaceFolder('  ', '/home/me'), null)
   assert.equal(workspaceFolder('/srv/shops/', '/home/me'), '/srv/shops')
@@ -185,6 +197,10 @@ test('never takes by name a repository that is another project\'s folder, or the
   // Every folder of a repeated key counts, though it has one entry.
   const repeated = space({ key: 'app', name: 'web' }, { key: 'web', folders: ['/w/web', '/w/more/web'] })
   assert.deepEqual(find(repeated, 'app', orca('web', '/w/more/web')), { missing: true })
+  // Nor one deeper inside it. The closest project folder decides.
+  const nested = space({ key: 'book-shop', name: 'app' }, { key: 'flower-shop' }, { key: 'stall', path: '/w/flower-shop/stall' })
+  assert.deepEqual(find(nested, 'book-shop', orca('app', '/w/flower-shop/packages/app')), { missing: true })
+  assert.deepEqual(find(nested, 'stall', orca('stall', '/w/flower-shop/stall/code')), { found: orca('stall', '/w/flower-shop/stall/code') })
 })
 
 test('gives a repository that two projects reach by name to the one whose key matches', () => {

@@ -25,13 +25,16 @@ export const contains = (folder: string, path: string) => {
 type Named = { key: string | null; name: string; path: string; folders?: string[] }
 const sameName = (a: string | null, b: string) => a?.toLowerCase() === b.toLowerCase()
 
+/** The project whose folder is the closest one around `path`. */
+const closest = <T extends { path: string }>(projects: T[], path: string): T | undefined =>
+  projects.filter(project => contains(project.path, path)).sort((a, b) => b.path.length - a.path.length)[0]
+
 /** The project that matches the focused folder. Paths must be canonical. */
 export function focusedProject(projects: Named[], focused: { path: string; orca?: { path: string; name: string } }): string | null {
   // The root holds every other project, so it is never chosen.
   const own = projects.filter(project => project.key !== '.')
-  const deepest = (path: string) => own.filter(project => contains(project.path, path)).sort((a, b) => b.path.length - a.path.length)[0]
   const { orca } = focused
-  const found = deepest(focused.path) ?? (orca && (deepest(orca.path) ??
+  const found = closest(own, focused.path) ?? (orca && (closest(own, orca.path) ??
     own.find(project => sameName(project.key, orca.name)) ??
     own.find(project => sameName(project.name, orca.name))))
   return found?.key ?? null
@@ -43,9 +46,9 @@ type Space = { root: string; projects: Named[] }
 function candidates<T extends { name: string; path: string }>(project: Named, orca: T[], space: Space): T[] {
   const here = orca.filter(item => item.path === project.path)
   if (here.length) return here
-  // By name, a repository in another project's folder, or the workspace's, is never this one's.
-  const taken = new Set([space.root, ...space.projects.filter(other => other.key !== project.key).flatMap(other => other.folders ?? [other.path])])
-  const free = orca.filter(item => !taken.has(item.path))
+  // By name, a repository inside another project's folder, or the workspace folder itself, is never this one's.
+  const folders = space.projects.filter(other => other.key !== '.').flatMap(other => (other.folders ?? [other.path]).map(path => ({ key: other.key, path })))
+  const free = orca.filter(item => item.path !== space.root && (closest(folders, item.path)?.key ?? project.key) === project.key)
   const byKey = free.filter(item => sameName(project.key, item.name))
   return byKey.length ? byKey : free.filter(item => sameName(project.name, item.name))
 }
@@ -79,7 +82,7 @@ export function readProjects(listed: ListedProject[], previous: Project[]): Prom
       const project = await readProject(path, location.folder)
       return { ...project, key, name: name || basename(path) }
     } catch {
-      return previous.find(item => item.key === key && !item.error) ?? unreadable('Its config.yml could not be read.')
+      return previous.find(item => item.key === key && item.path === path && !item.error) ?? unreadable('Its config.yml could not be read.')
     }
   }))
 }
