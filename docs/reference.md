@@ -91,7 +91,7 @@ The first of these, ignoring case, on this computer only:
 2. The one named like the project's key.
 3. The one named like its `project_name`.
 
-A match by name never takes a repository that is in another project's folder, or in the workspace folder. If two projects would take the same repository by name, the one whose key matches gets it. Otherwise neither does. The worker looks again when you prepare and when you confirm. The list on screen is read again on every focus change.
+A match by name never takes the workspace folder's own repository, or one inside another project's folder. If your code is there, the card says **not in Orca**: move the code, or keep the board in the code's repository. If two projects would take the same repository by name, the one whose key matches gets it. Otherwise neither does. The worker looks again when you prepare and when you confirm. The list on screen is read again on every focus change.
 
 ### Keys and folders
 

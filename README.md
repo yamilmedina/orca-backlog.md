@@ -28,7 +28,10 @@ Each repository shows its own board. The panel switches when you focus another r
 
 A Backlog.md workspace keeps the tasks of several projects in one folder, apart from the code. The panel shows them together.
 
-<!-- Picture: the workspace panel. -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/workspaces-dark.png">
+  <img src="assets/workspaces-light.png" alt="Three views of a workspace: all projects, with the project name on each card; only the bike-repair project; and the confirmation that starts a flower-shop task in the flower-shop repository.">
+</picture>
 
 Set **Workspace folder** (`workspacePath`) to that folder, as an absolute path or one that starts with `~/`. Then:
 
