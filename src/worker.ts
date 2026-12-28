@@ -1,7 +1,7 @@
 // Wires Orca to the parts: follows the focused workspace, keeps one source open and answers the panel.
 import { randomUUID } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { agents, findTask, localProjects, prepareAction, projectOf, taskPath, type Prepared } from './actions.ts'
 import { configList, isUpgraded, locateBoard } from './board.ts'
@@ -17,13 +17,16 @@ const DEFAULT_SETTINGS: PluginSettings = {
   agents: 'claude,codex', workspacePath: ''
 }
 
-// An upgraded config that lists projects is a workspace. A 1.x board may have a `projects` list of its own.
+// A config that lists projects is a workspace. A 1.x board may have a `projects` list of names, so
+// without the version key one of them has to be a folder with a board.
 async function listsProjects(root: string): Promise<boolean> {
   const location = await locateBoard(root)
   if (location.kind !== 'board') return false
   try {
     const config = await readFile(join(root, location.folder, 'config.yml'), 'utf8')
-    return isUpgraded(config) && Boolean(configList(config, 'projects')?.length)
+    const projects = configList(config, 'projects') ?? []
+    if (isUpgraded(config)) return projects.length > 0
+    return (await Promise.all(projects.map(item => locateBoard(resolve(root, item))))).some(item => item.kind !== 'none')
   } catch { return false }
 }
 
@@ -108,7 +111,7 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
       if (!board.workspace) snapshot = { state: 'ready', board, options }
       else {
         board = { ...board, projects: board.projects.map(project => {
-          const match = orcaFor(project, repositories)
+          const match = orcaFor(project, repositories, board)
           return { ...project, orca: 'found' in match ? undefined : 'missing' in match ? 'missing' as const : match }
         }) }
         snapshot = { state: 'ready', board, options: { ...options, focus: { seq: focusSeq, project: focusedProject(board.projects, focus) } } }
@@ -175,16 +178,17 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
       const shown = board()
       const task = findTask(shown, input)
       let workspaceId = focused!
-      const folder = projectOf(shown!, task).path
-      let path = await taskPath(folder, task.id)
+      const project = projectOf(shown!, task)
+      let path = await taskPath(project.path, task.id)
       if (shown!.workspace) {
-        // The editor opens files of a workspace, so take the closest one that holds the workspace folder.
+        // The editor opens files of a workspace, so take the closest one that holds the file.
+        const file = join(await realpath(project.path), path)
         const rows = (await orca.host.call('workspace.list')).workspaces.filter(row => (row.hostId ?? 'local') === 'local')
         const holders = await Promise.all(rows.map(async row => ({ id: row.id, path: await realpath(row.path).catch(() => row.path) })))
-        const holder = holders.filter(row => contains(row.path, shown!.root)).sort((a, b) => b.path.length - a.path.length)[0]
-        if (!holder) throw new Error('Add the workspace folder to Orca to open its tasks.')
+        const holder = holders.filter(row => contains(row.path, file)).sort((a, b) => b.path.length - a.path.length)[0]
+        if (!holder) throw new Error(`Add ${project.name}'s folder to Orca to open its tasks.`)
         workspaceId = holder.id
-        path = relative(holder.path, join(folder, path))
+        path = relative(holder.path, file)
       }
       if (token !== generation) throw new Error('Focused workspace changed before opening the task.')
       await orca.host.call('editor.open', { workspaceId, path })

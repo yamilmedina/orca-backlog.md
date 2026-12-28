@@ -9,8 +9,10 @@ export type Project = {
   milestones: { id: string; title: string }[]
   /** Why a workspace project cannot be read. None of its tasks are listed. */
   error?: string
-  /** Why a workspace project has no Orca repository to start in: none, or two of this name. */
-  orca?: 'missing' | { ambiguous: string }
+  /** Every folder of a key that two folders give. */
+  folders?: string[]
+  /** Why a workspace project has no Orca repository to start in: none, two of this name, or one that another project matches too. */
+  orca?: 'missing' | { ambiguous: string } | { shared: string }
 }
 
 export type Task = {
@@ -52,7 +54,7 @@ export type PanelOptions = {
 }
 
 export type Problem =
-  | 'no-workspace' | 'no-backlog' | 'unsupported-layout' | 'cli-missing' | 'cli-error' | 'old-board' | 'old-version' | 'schema-error'
+  | 'no-workspace' | 'no-backlog' | 'unsupported-layout' | 'cli-missing' | 'cli-error' | 'old-board' | 'old-workspace' | 'old-version' | 'schema-error'
   | 'workspace-error'
 
 export type Snapshot =

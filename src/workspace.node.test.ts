@@ -81,11 +81,24 @@ test('says which projects cannot be read, leaves out their tasks and keeps the o
   assert.deepEqual(tasks(latest()), [['flower-shop', 'TASK-1', false]])
 })
 
+test('shows one unreadable entry for a key that two folders give, and leaves out its tasks', async () => {
+  const root = await workspace()
+  await writeFile(join(root, 'workspace.json'), workspaceList(root, 'flower-shop', 'book-shop',
+    { id: 'book-shop', name: 'Second', path: join(root, 'more/book-shop'), error: 'Duplicate project name "book-shop".' }))
+  const latest = await open(root)
+  await until(isReady(latest))
+  assert.deepEqual(board(latest()).projects.map(item => [item.key, item.name, item.error, item.folders]), [
+    ['flower-shop', 'flower-shop', undefined, undefined],
+    ['book-shop', 'book-shop', 'Two projects use this key. Rename one of the folders.', [join(root, 'book-shop'), join(root, 'more/book-shop')]]
+  ])
+  assert.deepEqual(tasks(latest()), [['flower-shop', 'TASK-1', false]])
+})
+
 test('runs nothing in a workspace whose own config lacks the version key', async () => {
   const root = await workspace()
   await writeFile(join(root, 'backlog/config.yml'), workspaceConfig.replace('backlog_data_version: 1\n', ''))
   const latest = await open(root)
-  await until(() => latest()?.state === 'old-board')
+  await until(() => latest()?.state === 'old-workspace')
   await delay(300)
   assert.equal(await exists(join(root, 'starts')), false)
   assert.equal(await exists(join(root, 'listed')), false)
@@ -140,19 +153,50 @@ test('matches the focus by folder, then by the Orca project folder, then by name
   assert.equal(match('/trees/a', { path: '/code/fs', name: 'flower shop' }), 'flower-shop')
   // The folder wins over the name.
   assert.equal(match('/w/book-shop', { path: '/w/book-shop', name: 'stall' }), 'book-shop')
-  // The root never matches by path.
+  // The root is never chosen, by path or by name.
   assert.equal(match('/w', { path: '/w', name: 'w' }), null)
+  assert.equal(match('/trees/a', { path: '/code/shops', name: 'Shops' }), null)
   assert.equal(match('/w/flower-shopping'), null)
 })
 
-test('finds the Orca project by path, else by name, and says when the name is ambiguous', () => {
-  const orca = (name: string, path = `/code/${name}`) => ({ id: path, name, path })
-  const flower = projects[1]!
-  assert.deepEqual(orcaFor(flower, [orca('flower-shop'), orca('x', '/w/flower-shop')]), { found: orca('x', '/w/flower-shop') })
-  assert.deepEqual(orcaFor(flower, [orca('Flower-Shop')]), { found: orca('Flower-Shop') })
-  assert.deepEqual(orcaFor(flower, [orca('flower shop')]), { found: orca('flower shop') })
-  assert.deepEqual(orcaFor(flower, [orca('flower-shop'), orca('Flower-Shop', '/other')]), { ambiguous: 'flower-shop' })
-  assert.deepEqual(orcaFor(flower, [orca('book-shop')]), { missing: true })
+const orca = (name: string, path = `/code/${name}`) => ({ id: path, name, path })
+const space = (...rows: { key: string; name?: string; path?: string; folders?: string[] }[]) =>
+  ({ root: '/w', projects: rows.map(({ key, name = key, path = `/w/${key}`, ...rest }) => ({ key, name, path, ...rest })) })
+const find = (board: ReturnType<typeof space>, key: string, ...repositories: ReturnType<typeof orca>[]) =>
+  orcaFor(board.projects.find(item => item.key === key)!, repositories, board)
+
+test('finds the Orca project by path, else by key, else by name, and says when the name is ambiguous', () => {
+  const board = space({ key: 'flower-shop', name: 'Flower Shop' })
+  const match = (...repositories: ReturnType<typeof orca>[]) => find(board, 'flower-shop', ...repositories)
+  assert.deepEqual(match(orca('flower-shop'), orca('x', '/w/flower-shop')), { found: orca('x', '/w/flower-shop') })
+  assert.deepEqual(match(orca('Flower-Shop')), { found: orca('Flower-Shop') })
+  assert.deepEqual(match(orca('flower shop')), { found: orca('flower shop') })
+  // The key comes first.
+  assert.deepEqual(match(orca('flower shop'), orca('flower-shop')), { found: orca('flower-shop') })
+  assert.deepEqual(match(orca('flower-shop'), orca('Flower-Shop', '/other')), { ambiguous: 'flower-shop' })
+  assert.deepEqual(match(orca('book-shop')), { missing: true })
+})
+
+test('never takes by name a repository that is another project\'s folder, or the workspace folder', () => {
+  const board = space({ key: 'app', name: 'web', path: '/w/apps/web' }, { key: 'web', path: '/w/libs/web' })
+  assert.deepEqual(find(board, 'app', orca('web', '/w/libs/web')), { missing: true })
+  assert.deepEqual(find(board, 'web', orca('web', '/w/libs/web')), { found: orca('web', '/w/libs/web') })
+  assert.deepEqual(find(board, 'app', orca('web', '/w')), { missing: true })
+  // Every folder of a repeated key counts, though it has one entry.
+  const repeated = space({ key: 'app', name: 'web' }, { key: 'web', folders: ['/w/web', '/w/more/web'] })
+  assert.deepEqual(find(repeated, 'app', orca('web', '/w/more/web')), { missing: true })
+})
+
+test('gives a repository that two projects reach by name to the one whose key matches', () => {
+  const board = space({ key: 'site', name: 'web' }, { key: 'web' })
+  assert.deepEqual(find(board, 'web', orca('web')), { found: orca('web') })
+  assert.deepEqual(find(board, 'site', orca('web')), { shared: 'web' })
+  const names = space({ key: 'a', name: 'web' }, { key: 'b', name: 'Web' })
+  for (const key of ['a', 'b']) assert.deepEqual(find(names, key, orca('web')), { shared: 'web' })
+  const cases = space({ key: 'web' }, { key: 'Web' })
+  assert.deepEqual(find(cases, 'web', orca('web')), { shared: 'web' })
+  // A project with a repository of its own leaves the name to the other.
+  assert.deepEqual(find(board, 'site', orca('web'), orca('x', '/w/web')), { found: orca('web') })
 })
 
 test('takes only a slug as a project key', () => {

@@ -36,7 +36,9 @@ Set **Workspace folder** (`workspacePath`) to that folder, as an absolute path o
 - A list above **Search** offers **All projects** and each project, with its number of open tasks. With **All projects**, each card starts with the project name.
 - When you focus another workspace in Orca, the panel chooses the project that matches it: the folder you are in, else its Orca repository's folder, else its Orca repository's name. The status bar counts that project.
 - **Start** and **Worktree only** create the worktree in the Orca repository of the task's project, whatever you have focused. The agent is told where the workspace is.
-- **Open** needs the workspace folder, or a folder above it, in Orca.
+- **Open** needs an Orca workspace that holds the task's file: the project's folder, or a folder above it.
+
+A project may live outside the workspace folder, or be a link to a folder elsewhere. Each project folder needs its own name, because Backlog.md uses it as the project's key.
 
 A project finds its Orca repository by its folder. If your code is elsewhere, give the Orca repository the same name as the project's folder or its `project_name`. Case does not matter. Without that repository, the card says **not in Orca**.
 
@@ -136,7 +138,10 @@ The [reference](docs/reference.md) lists the defaults, the placeholders, and the
 | **Could not read** a project | Its folder or board is missing, or the board is in the 1.x format. Upgrade it as above, in that project's folder. The other projects still show. |
 | **not in Orca** on a card | No Orca repository has the project's folder or name. Add it to Orca, then focus another repository. |
 | **More than one Orca repository is named** | Two repositories match the project's name. Rename one. |
-| **Add the workspace folder to Orca to open its tasks** | **Open** works through an Orca workspace that holds the folder. |
+| **Two projects match the Orca repository** | Two projects have that name, and neither is alone in having it as its folder name. Rename the repository to match one project's folder. |
+| **Two projects use this key** | Two project folders have the same name. Rename one. |
+| **folder to Orca to open its tasks** | No Orca workspace holds the task's file. Add the project's folder, or a folder above it. |
+| **This workspace needs an upgrade** | The workspace folder is in the 1.x format. Upgrade it as above, in the workspace folder. |
 | A task is missing in the new worktree | The task is not committed on your project's default base branch. |
 
 ## Develop

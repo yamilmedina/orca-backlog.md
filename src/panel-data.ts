@@ -65,6 +65,7 @@ export const problems: Record<string, Snapshot> = {
   oldBoard: { state: 'old-board', message: 'It uses the Backlog.md 1.x format. The plugin needs Backlog.md 2.1 or newer.' },
   oldVersion: { state: 'old-version', message: 'Update it:' },
   schemaError: { state: 'schema-error', message: 'Unsupported Backlog.md response: schemaVersion 4, expected 3.' },
+  oldWorkspace: { state: 'old-workspace', message: 'The workspace folder uses the Backlog.md 1.x format. The plugin needs Backlog.md 2.1 or newer.' },
   workspaceError: { state: 'workspace-error', message: '/demo/shops is not a Backlog.md workspace: its config.yml lists no projects. Check the Workspace folder setting.' }
 }
 

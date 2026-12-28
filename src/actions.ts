@@ -72,6 +72,11 @@ const workspaceNote = (root: string, key: string, id: string) =>
   `with \`--project ${key}\`, including any command named below. Read this task with:\n` +
   `cd ${shellQuoted(root)} && backlog --project ${key} task view ${id} --plain\n`
 
+async function needsUpgrade(folder: string): Promise<boolean> {
+  const location = await locateBoard(folder)
+  return location.kind !== 'board' || !isUpgraded(await readFile(join(folder, location.folder, 'config.yml'), 'utf8'))
+}
+
 async function startPrompt(template: string, board: Board, task: Task): Promise<string> {
   const project = projectOf(board, task)
   // Relative to the repository: the agent works on the board of its own worktree. In a workspace, to its folder.
@@ -105,11 +110,10 @@ export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionIn
   const task = findTask(board, input)
   const boardProject = projectOf(board!, task)
   if (board!.workspace) {
-    // The key goes into a command, and the CLI converts a 1.x board when asked about that project.
+    // The key goes into a command, and the CLI converts a 1.x board it is asked about.
     if (!isProjectKey(task.project!)) throw new Error(`${JSON.stringify(task.project)} cannot be used as a project key: rename its folder.`)
-    const location = await locateBoard(boardProject.path)
-    const config = location.kind === 'board' ? await readFile(join(boardProject.path, location.folder, 'config.yml'), 'utf8') : ''
-    if (!isUpgraded(config)) throw new Error(`${boardProject.name} needs an upgrade.`)
+    if (await needsUpgrade(board!.root)) throw new Error('The workspace folder needs an upgrade.')
+    if (await needsUpgrade(boardProject.path)) throw new Error(`${boardProject.name} needs an upgrade.`)
   }
   if (!agents(settings.agents).includes(input.agent)) throw new Error('Agent is not an accepted agent in the Agents setting.')
   if (input.action !== 'start' && input.action !== 'worktree') throw new Error('Invalid action.')
@@ -130,9 +134,10 @@ export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionIn
   let project: HostMethods['project.list']['result']['projects'][number]
   if (board!.workspace) {
     // A task starts in its own project's repository, whatever is focused.
-    const match = orcaFor(boardProject, await localProjects(projects.projects))
+    const match = orcaFor(boardProject, await localProjects(projects.projects), board!)
     if ('missing' in match) throw new Error(`Add ${boardProject.name} to Orca: it has no repository for this project.`)
     if ('ambiguous' in match) throw new Error(`More than one Orca repository is named ${match.ambiguous}. Rename one.`)
+    if ('shared' in match) throw new Error(`Two projects match the Orca repository ${match.shared}.`)
     project = { ...match.found, path: match.found.listed }
   } else {
     const own = projects.projects.find(item => item.id === focused!.projectId && item.hostId === focused!.hostId)

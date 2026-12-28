@@ -22,34 +22,54 @@ export const contains = (folder: string, path: string) => {
   return rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest)
 }
 
-type Named = { key: string | null; name: string; path: string }
-const namesOf = (project: Named) => [project.key, project.name].filter(name => name !== null)
-const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+type Named = { key: string | null; name: string; path: string; folders?: string[] }
+const sameName = (a: string | null, b: string) => a?.toLowerCase() === b.toLowerCase()
 
 /** The project that matches the focused folder. Paths must be canonical. */
 export function focusedProject(projects: Named[], focused: { path: string; orca?: { path: string; name: string } }): string | null {
-  // The root holds every other project, so its path says nothing.
-  const deepest = (path: string) => projects.filter(project => project.key !== '.' && contains(project.path, path))
-    .sort((a, b) => b.path.length - a.path.length)[0]
+  // The root holds every other project, so it is never chosen.
+  const own = projects.filter(project => project.key !== '.')
+  const deepest = (path: string) => own.filter(project => contains(project.path, path)).sort((a, b) => b.path.length - a.path.length)[0]
   const { orca } = focused
   const found = deepest(focused.path) ?? (orca && (deepest(orca.path) ??
-    projects.find(project => project.key !== null && sameName(project.key, orca.name)) ??
-    projects.find(project => sameName(project.name, orca.name))))
+    own.find(project => sameName(project.key, orca.name)) ??
+    own.find(project => sameName(project.name, orca.name))))
   return found?.key ?? null
 }
 
-/** The Orca project of a workspace project: the one in the same folder, else the one of the same name. */
-export function orcaFor<T extends { name: string; path: string }>(project: Named, orca: T[]): { found: T } | { missing: true } | { ambiguous: string } {
+type Space = { root: string; projects: Named[] }
+
+// The repositories a project would take: the ones in its folder, else by key, else by name.
+function candidates<T extends { name: string; path: string }>(project: Named, orca: T[], space: Space): T[] {
   const here = orca.filter(item => item.path === project.path)
-  const matches = here.length ? here : orca.filter(item => namesOf(project).some(name => sameName(name, item.name)))
-  if (matches.length === 1) return { found: matches[0]! }
-  return matches.length ? { ambiguous: namesOf(project).find(name => sameName(name, matches[0]!.name)) ?? matches[0]!.name } : { missing: true }
+  if (here.length) return here
+  // By name, a repository in another project's folder, or the workspace's, is never this one's.
+  const taken = new Set([space.root, ...space.projects.filter(other => other.key !== project.key).flatMap(other => other.folders ?? [other.path])])
+  const free = orca.filter(item => !taken.has(item.path))
+  const byKey = free.filter(item => sameName(project.key, item.name))
+  return byKey.length ? byKey : free.filter(item => sameName(project.name, item.name))
+}
+
+/** The Orca project of a workspace project. */
+export function orcaFor<T extends { name: string; path: string }>(project: Named, orca: T[], space: Space): { found: T } | { missing: true } | { ambiguous: string } | { shared: string } {
+  const [found, ...more] = candidates(project, orca, space)
+  if (!found) return { missing: true }
+  if (more.length) return { ambiguous: [project.key, project.name].find(name => sameName(name, found.name)) ?? found.name }
+  if (found.path === project.path) return { found }
+  // Of two projects that reach one repository by name, only the one whose key matches gets it.
+  const rivals = space.projects.filter(other => other.key !== project.key && candidates(other, orca, space).includes(found))
+  const keyed = (item: Named) => sameName(item.key, found.name)
+  return rivals.length && (!keyed(project) || rivals.some(keyed)) ? { shared: found.name } : { found }
 }
 
 /** The listed projects with what their own configs say. A half-written config keeps the last good read. */
 export function readProjects(listed: ListedProject[], previous: Project[]): Promise<Project[]> {
-  return Promise.all(listed.map(async ({ id: key, name, path, error }): Promise<Project> => {
+  // The CLI lists both folders of a repeated key, and a key is all a task says about its project.
+  const unique = listed.filter((item, index) => listed.findIndex(other => other.id === item.id) === index)
+  return Promise.all(unique.map(async ({ id: key, name, path, error }): Promise<Project> => {
     const unreadable = (why: string): Project => ({ key, name, path, statuses: [], priorities: [], types: [], milestones: [], error: why })
+    const folders = listed.filter(item => item.id === key).map(item => item.path)
+    if (folders.length > 1) return { ...unreadable('Two projects use this key. Rename one of the folders.'), name: key, folders }
     if (error !== undefined) return unreadable(error.startsWith('ENOENT') ? 'Its folder is missing.' : error)
     const location = await locateBoard(path)
     if (location.kind !== 'board') return unreadable('It has no board in backlog/ or .backlog/.')

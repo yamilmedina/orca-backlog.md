@@ -71,7 +71,7 @@ The plugin is a `trusted-worker`. Its code runs in a Node.js process with your u
 
 ### Which board
 
-A focused folder whose own `config.yml` has `backlog_data_version` and a non-empty `projects` list shows that workspace. Any other folder with its own board shows that board. A folder without one shows `workspacePath`, if set.
+A focused folder whose own `config.yml` has a non-empty `projects` list shows that workspace. Without `backlog_data_version`, one of the listed folders must also have a board, because a 1.x board may have a `projects` list of names. Any other folder with its own board shows that board. A folder without one shows `workspacePath`, if set.
 
 ### Which project is chosen
 
@@ -81,11 +81,22 @@ On every focus change the panel chooses the first of these, else **All projects*
 2. The project whose folder holds the focused workspace's Orca repository.
 3. The project whose key, or else whose `project_name`, is the Orca repository's name, ignoring case.
 
-The workspace root, `.`, is listed only when it has tasks, and never matches by folder. Your own choice holds until the focus changes, and is not stored.
+The workspace root, `.`, is listed only when it has tasks, and is never chosen this way. Focusing the workspace folder shows **All projects**. Your own choice holds until the focus changes, and is not stored.
 
 ### The Orca repository of a project
 
-The one in the project's folder, else the one with the project's key or name, ignoring case. Only repositories on this computer count. The worker looks again when it prepares and when you confirm. The list on screen is read again on every focus change.
+The first of these, ignoring case, on this computer only:
+
+1. The repository in the project's folder.
+2. The one named like the project's key.
+3. The one named like its `project_name`.
+
+A match by name never takes a repository that is in another project's folder, or in the workspace folder. If two projects would take the same repository by name, the one whose key matches gets it. Otherwise neither does. The worker looks again when you prepare and when you confirm. The list on screen is read again on every focus change.
+
+### Keys and folders
+
+- A project's key is its folder name. When two folders have the same one, the panel shows one entry that cannot be read, and leaves out the tasks of both.
+- A project may be outside the workspace folder, or a link to a folder elsewhere. **Open** uses the closest Orca workspace that holds the task's file.
 
 ### The Start prompt
 
@@ -99,8 +110,9 @@ It also says that every `backlog` command must run there with `--project`, inclu
 
 ### Limits
 
-- The plugin reads the workspace only if the root `config.yml` has `backlog_data_version`. A project without the key shows as **needs an upgrade** and its tasks are left out: `backlog --project <key>` would convert it.
+- The plugin reads the workspace only if the root `config.yml` has `backlog_data_version`, and checks it again before **Start** and **Worktree only**. A project without the key shows as **needs an upgrade** and its tasks are left out: `backlog --project <key>` would convert it.
 - A project folder that appears after being missing, and a board that appears in a focused repository that had none, show after the next focus change.
+- A project folder renamed or removed while the panel is open shows as missing only after the next focus change.
 - The project list is read again when the root `config.yml` changes.
 - The agent must find `backlog` on its own `PATH`.
 

@@ -37,14 +37,17 @@ const MAX_VALUE = 1024
 
 const titles: Record<Problem, string> = {
   'no-workspace': 'No workspace selected', 'no-backlog': 'No Backlog.md found', 'unsupported-layout': 'Board layout not supported',
-  'cli-missing': 'Backlog CLI not found', 'cli-error': 'Could not read tasks', 'old-board': 'This board needs an upgrade', 'old-version': 'Backlog.md 2.1 or newer is needed',
+  'cli-missing': 'Backlog CLI not found', 'cli-error': 'Could not read tasks', 'old-board': 'This board needs an upgrade', 'old-workspace': 'This workspace needs an upgrade', 'old-version': 'Backlog.md 2.1 or newer is needed',
   'schema-error': 'Unsupported Backlog response', 'workspace-error': 'Workspace folder not usable'
 }
+
+const upgradeIn = (where: string) =>
+  `Commit your work, then run this in ${where} with Backlog.md 2.1 or newer:\n\n\`\`\`sh\nbacklog task list --plain\n\`\`\`\n\nReview the changes and commit them.`
 
 // What to do about it, for the states where the person has something to run.
 const steps: Partial<Record<Problem, string>> = {
   'cli-missing': 'Install Backlog.md 2.1 or newer, or set **backlogPath** to the absolute path of its executable in the plugin settings.',
-  'old-board': 'Commit your work, then run this in the repository with Backlog.md 2.1 or newer:\n\n```sh\nbacklog task list --plain\n```\n\nReview the changes and commit them.',
+  'old-board': upgradeIn('the repository'), 'old-workspace': upgradeIn('the workspace folder'),
   'old-version': '```sh\nnpm install -g backlog.md\n```\n\nThen focus another repository and come back. Or set **backlogPath** in the plugin settings to a newer one.'
 }
 
@@ -253,7 +256,8 @@ function TaskDetails({ task, board, options }: { task: Task; board: Board; optio
     {facts ? <Text muted size="xs">{facts}</Text> : null}
     {task.onOtherBranch ? <Callout tone="warning">{OTHER_BRANCH}</Callout> : null}
     {project.orca === 'missing' ? <Callout tone="warning" title={`Add ${project.name} to Orca`}>Orca has no repository for this project, so there is nowhere to create a worktree.</Callout>
-      : project.orca ? <Callout tone="warning">{`More than one Orca repository is named ${project.orca.ambiguous}. Rename one.`}</Callout> : null}
+      : project.orca ? <Callout tone="warning">{'shared' in project.orca ? `Two projects match the Orca repository ${project.orca.shared}. Rename it to match one project's folder.`
+        : `More than one Orca repository is named ${project.orca.ambiguous}. Rename one.`}</Callout> : null}
     <Row gap="sm" wrap>
       <Button variant="ghost" size="sm" disabled={task.onOtherBranch || !agent || Boolean(project.orca)} onPress={worktreeOnly}>Worktree only</Button>
       <Button variant="ghost" size="sm" disabled={task.onOtherBranch} onPress={() => openTask(task)}>Open</Button>

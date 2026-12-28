@@ -155,9 +155,10 @@ export async function openSource(root: string, options: {
     startedWith = await config()
     if (closed) return
     if (startedWith === undefined) return fail('cli-error', `Could not read ${folder}/config.yml, so Backlog.md was not started.`)
-    if (!isUpgraded(startedWith)) return fail('old-board', options.workspace
-      ? 'The workspace folder uses the Backlog.md 1.x format. The plugin needs Backlog.md 2.1 or newer.'
-      : 'It uses the Backlog.md 1.x format. The plugin needs Backlog.md 2.1 or newer.')
+    if (!isUpgraded(startedWith)) {
+      return fail(options.workspace ? 'old-workspace' : 'old-board',
+        `${options.workspace ? 'The workspace folder' : 'It'} uses the Backlog.md 1.x format. The plugin needs Backlog.md 2.1 or newer.`)
+    }
     const startedAt = Date.now()
     try {
       stopCli = watchTasks(binary, root, {

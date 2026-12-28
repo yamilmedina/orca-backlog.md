@@ -22,7 +22,7 @@ export async function fakeRepo(...tasks: object[]): Promise<string> {
 }
 
 /** What `workspace list --json` prints: the root, then one row per project, `id` being the folder. */
-export const workspaceList = (root: string, ...projects: (string | { id: string; name?: string; error?: string })[]) => JSON.stringify({
+export const workspaceList = (root: string, ...projects: (string | { id: string; name?: string; path?: string; error?: string })[]) => JSON.stringify({
   schemaVersion: 3, kind: 'workspace-list',
   projects: [{ id: '.', name: 'Shops', path: root, isSuperproject: true }, ...projects.map(item => {
     const { id, name = id, ...rest } = typeof item === 'string' ? { id: item } : item

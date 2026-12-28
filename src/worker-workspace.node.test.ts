@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Discovery } from './cli.ts'
-import { cli, fakeOrca, fakeRepo, fakeWorkspace, list, listed, workspaceList, fakeBoard } from './fake-orca.ts'
+import { cli, fakeOrca, fakeRepo, fakeWorkspace, list, listed, workspaceList, fakeBoard, workspaceConfig } from './fake-orca.ts'
 import type { ActionPreview, Snapshot } from './protocol.ts'
 import activate, { deactivate } from './worker.ts'
 
@@ -190,5 +190,79 @@ test('opens the task file through the Orca workspace that holds the workspace fo
 test('says to add the workspace folder to Orca when no workspace holds it', async () => {
   const run = await start({}, ['code'])
   await ready(run.fake)
-  await assert.rejects(run.fake.request('tasks.open', task('flower-shop')), /Add the workspace folder to Orca to open its tasks\./)
+  await assert.rejects(run.fake.request('tasks.open', task('flower-shop')), /Add flower-shop's folder to Orca to open its tasks\./)
+})
+
+const opened = (fake: Fake) => fake.calls.filter(call => call.method === 'editor.open').map(call => call.params)
+const file = join('backlog', 'tasks', 'task-1 - a.md')
+const row = (id: string, path: string, hostId = 'local') => ({ id, path, kind: 'folder', name: id, branch: 'main', hostId, projectId: `project-${id}` })
+
+test('opens a project outside the workspace through the workspace that holds its file, never with ..', async () => {
+  const run = await start()
+  const outside = await fakeRepo()
+  roots.push(outside)
+  await writeFile(join(run.space, 'workspace.json'), workspaceList(run.space, 'flower-shop', { id: 'away', path: outside }))
+  await writeFile(join(run.space, 'list.json'), list(listed('TASK-1', { project: 'away' })))
+  await writeFile(join(run.space, 'backlog/config.yml'), `${workspaceConfig}# away\n`)
+  await until(run.fake, value => value.state === 'ready' && value.board.tasks[0]?.project === 'away')
+  await assert.rejects(run.fake.request('tasks.open', task('away')), /Add away's folder to Orca to open its tasks\./)
+  run.fake.answers['workspace.list'] = () => ({ truncated: false, workspaces: [row('space', run.space), row('away', outside)] })
+  await run.fake.request('tasks.open', task('away'))
+  assert.deepEqual(opened(run.fake), [{ workspaceId: 'away', path: file }])
+})
+
+test('looks past workspaces and repositories on other computers', async () => {
+  const run = await start()
+  await ready(run.fake)
+  const local = (run.fake.answers['project.list']!() as { projects: { name: string }[] }).projects
+  const remote = (name: string) => ({ id: `remote-${name}`, name, path: join(run.space, name), hostId: 'ssh:box' })
+  // Closer to the file, and of the same name, but not on this computer.
+  run.fake.answers['workspace.list'] = () => ({ truncated: false, workspaces: [row('space', run.space), row('far', join(run.space, 'flower-shop'), 'ssh:box')] })
+  run.fake.answers['project.list'] = () => ({ truncated: false, projects: [remote('flower-shop'), ...local] })
+  await run.fake.request('tasks.open', task('flower-shop'))
+  assert.deepEqual(opened(run.fake), [{ workspaceId: 'space', path: join('flower-shop', file) }])
+  const preview = await run.fake.request<ActionPreview>('tasks.prepare', action('flower-shop'))
+  assert.match(preview.call, /"projectId": "project-flower-shop"/)
+  run.fake.answers['workspace.list'] = () => ({ truncated: false, workspaces: [row('far', run.space, 'ssh:box')] })
+  run.fake.answers['project.list'] = () => ({ truncated: false, projects: [remote('flower-shop')] })
+  await assert.rejects(run.fake.request('tasks.open', task('flower-shop')), /Add flower-shop's folder to Orca/)
+  await assert.rejects(run.fake.request('tasks.prepare', action('flower-shop')), /Add flower-shop to Orca/)
+})
+
+test('refuses to start once the workspace folder has lost its version key', async () => {
+  const run = await start()
+  await ready(run.fake)
+  const preview = await run.fake.request<ActionPreview>('tasks.prepare', action('flower-shop'))
+  // Between the config changing and the source noticing, the board on screen is still the old one.
+  await writeFile(join(run.space, 'backlog/config.yml'), workspaceConfig.replace('backlog_data_version: 1\n', ''))
+  await assert.rejects(run.fake.request('tasks.confirm', { token: preview.token }), /workspace folder needs an upgrade|expired|not on the board/)
+  assert.deepEqual(made(run.fake), [])
+})
+
+test('refuses all actions of a key that two folders give', async () => {
+  const run = await start()
+  await ready(run.fake)
+  await writeFile(join(run.space, 'workspace.json'), workspaceList(run.space, 'flower-shop', { id: 'flower-shop', path: join(run.space, 'more') }))
+  await writeFile(join(run.space, 'backlog/config.yml'), `${workspaceConfig}# twice\n`)
+  await until(run.fake, value => value.state === 'ready' && Boolean(value.board.projects[0]?.error))
+  for (const request of [run.fake.request('tasks.open', task('flower-shop')), run.fake.request('tasks.prepare', action('flower-shop'))]) {
+    await assert.rejects(request, /not on the board/)
+  }
+})
+
+test('names a focused 1.x workspace folder as a workspace, without the setting, and runs nothing', async () => {
+  const run = await start({ workspacePath: '' })
+  await ready(run.fake)
+  run.fake.focus('code')
+  await until(run.fake, value => value.state === 'no-backlog')
+  await writeFile(join(run.space, 'backlog/config.yml'), workspaceConfig.replace('backlog_data_version: 1\n', ''))
+  run.fake.focus('space')
+  await until(run.fake, value => value.state === 'old-workspace')
+})
+
+test('leaves a 1.x repository with a list of project names as its own board', async () => {
+  const run = await start({}, ['own', 'space'])
+  await ready(run.fake)
+  await writeFile(join(run.own, 'backlog/config.yml'), 'statuses: ["To Do", "Done"]\nprojects: ["web", "mobile"]\n')
+  await until(run.fake, value => value.state === 'old-board')
 })

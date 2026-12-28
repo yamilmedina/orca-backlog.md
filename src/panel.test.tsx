@@ -856,3 +856,20 @@ test('draws every workspace scenario', async () => {
     await clean(view)
   }
 })
+
+test('says when two projects reach one Orca repository', async () => {
+  const [flowers, books, bikes] = workspaceProjects
+  const view = await draw(workspace({ projects: [flowers!, { ...books!, orca: { shared: 'web' } }, bikes!] }))
+  assert.equal(view.find(shopStart('book-shop/TASK-1'))!.disabled, true)
+  await view.press(shopRow('book-shop/TASK-1'))
+  assert.ok(view.find({ type: 'Callout', text: /Two projects match the Orca repository web\./ }))
+  await clean(view)
+})
+
+test('says to upgrade a workspace in the workspace folder', async () => {
+  const view = await draw(problems.oldWorkspace!)
+  const help = view.find({ type: 'Markdown' })!.props.content as string
+  assert.match(help, /run this in the workspace folder/)
+  assert.ok(!help.includes('in the repository'))
+  await clean(view)
+})
