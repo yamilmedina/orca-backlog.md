@@ -39,7 +39,7 @@ Set **Workspace folder** (`workspacePath`) to that folder, as an absolute path o
 - A list above **Search** offers **All projects** and each project, with its number of open tasks. With **All projects**, each card starts with the project name.
 - When you focus another workspace in Orca, the panel chooses the project that matches it: the folder you are in, else its Orca repository's folder, else its Orca repository's name. The status bar counts that project.
 - **Start** and **Worktree only** create the worktree in the Orca repository of the task's project, whatever you have focused. The agent is told where the workspace is.
-- **Open** needs an Orca workspace that holds the task's file: the project's folder, or a folder above it. Orca switches to that workspace, and the panel keeps the project it shows.
+- **Open** needs an Orca workspace that holds the task's file: the project's folder, or a folder above it. Orca switches to that workspace, and the panel keeps the project it shows. If the file is in a repository with its own board, the panel shows that board.
 
 A project may live outside the workspace folder, or be a link to a folder elsewhere. Each project folder needs its own name, because Backlog.md uses it as the project's key.
 

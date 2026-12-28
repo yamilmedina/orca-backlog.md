@@ -236,7 +236,10 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
       // Orca opens the tab without showing its workspace.
       if (elsewhere && orca.host.has('workspace.open')) {
         following = workspaceId
-        await orca.host.call('workspace.open', { workspaceId })
+        try { await orca.host.call('workspace.open', { workspaceId }) } catch (error) {
+          following = undefined
+          throw error
+        }
       }
       return { opened: true as const }
     }),

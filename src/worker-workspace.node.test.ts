@@ -270,6 +270,18 @@ test('leaves a 1.x repository with a list of project names as its own board', as
   await until(run.fake, value => value.state === 'old-board')
 })
 
+test('chooses again on the workspace folder after an Open that could not go there', async () => {
+  const run = await start({}, ['flower-shop', 'space'])
+  await rm(join(run.flower, 'backlog'), { recursive: true })
+  run.fake.focus('space')
+  run.fake.focus('flower-shop')
+  await until(run.fake, value => value.state === 'ready' && value.options.focus!.project === 'flower-shop')
+  run.fake.during.set('workspace.open', () => { throw new Error('No window.') })
+  await assert.rejects(run.fake.request('tasks.open', task('flower-shop')), /No window/)
+  run.fake.focus('space')
+  await until(run.fake, value => value.state === 'ready' && value.options.focus!.project === null)
+})
+
 /** What the panel would draw: the answer after each signal. */
 function watch(fake: Fake): string[] {
   const seen: string[] = []
