@@ -55,6 +55,7 @@ const keyOf = (task: { project: string | null; id: string }) => `${task.project 
 const isHigh = (task: Task) => task.priority?.toLowerCase() === 'high'
 const agentFor = (options: PanelOptions) => options.agents.includes(read(chosenAgent)) ? read(chosenAgent) : options.agents[0]
 const rootOf = (value: Snapshot) => value.state === 'ready' ? value.board.root : null
+const seqOf = (value: Snapshot) => value.state === 'ready' ? value.options.focus?.seq : undefined
 const shorten = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text
 // A press that has to be ignored says so, unless the task's own progress line already does.
 function isWaiting(key: string): boolean {
@@ -89,8 +90,8 @@ function ProjectChoice({ board, options, value }: { board: Board; options: Panel
 }
 
 function show(next: Snapshot): void {
-  // Ids repeat across boards, so nothing about a task may carry over to another one.
-  if (rootOf(read(snapshot)) !== rootOf(next)) {
+  // Ids repeat across boards, so nothing about a task may carry over to another one. Nor to another focus.
+  if (rootOf(read(snapshot)) !== rootOf(next) || seqOf(read(snapshot)) !== seqOf(next)) {
     set(opened, null)
     set(feedback, null)
     set(openError, null)

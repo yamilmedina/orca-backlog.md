@@ -81,7 +81,7 @@ On every focus change the panel chooses the first of these, else **All projects*
 2. The project whose folder holds the focused workspace's Orca repository.
 3. The project whose key, or else whose `project_name`, is the Orca repository's name, ignoring case.
 
-The workspace root, `.`, is listed only when it has tasks, and is never chosen this way. Focusing the workspace folder shows **All projects**. Your own choice holds until the focus changes, and is not stored.
+The workspace root, `.`, is listed only when it has tasks, and is never chosen this way. Focusing the workspace folder shows **All projects**, except when **Open** takes you there: the panel then stays as it is. Your own choice holds until the focus changes, and is not stored.
 
 ### The Orca repository of a project
 
