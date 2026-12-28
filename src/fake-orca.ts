@@ -1,5 +1,6 @@
 // A small stand-in for the worker's `orca` object. Orca's test kit cannot change settings in a
 // worker or act between two steps of a request; this can.
+import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -97,7 +98,12 @@ export function fakeOrca(roots: Record<string, string>) {
     orca, calls, posts, during, hosts, missing,
     /** What each method answers. A test may replace one, or make it throw. */
     answers: results,
-    request: async <T>(name: string, input?: unknown) => await handlers.get(name)!(input) as T,
+    /** Like Orca, refuses an answer that JSON cannot carry, such as a key set to undefined. */
+    request: async <T>(name: string, input?: unknown) => {
+      const answer = await handlers.get(name)!(input)
+      assert.deepStrictEqual(answer, JSON.parse(JSON.stringify(answer)))
+      return answer as T
+    },
     /** Moves the focus and tells the worker, without waiting for it to read the board. */
     focus(id: string) { focus = id; void onFocus?.({ context: context() }) },
     /** The focus Orca would report, without the event having arrived yet. */

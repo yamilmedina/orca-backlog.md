@@ -112,7 +112,7 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
       else {
         board = { ...board, projects: board.projects.map(project => {
           const match = orcaFor(project, repositories, board)
-          return { ...project, orca: 'found' in match ? undefined : 'missing' in match ? 'missing' as const : match }
+          return 'found' in match ? project : { ...project, orca: 'missing' in match ? 'missing' as const : match }
         }) }
         snapshot = { state: 'ready', board, options: { ...options, focus: { seq: focusSeq, project: focusedProject(board.projects, focus) } } }
       }
