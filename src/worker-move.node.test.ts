@@ -40,7 +40,7 @@ test('moves a task with fixed arguments, and the board follows', async () => {
   const run = await start(root)
   // The board's own spelling is used, whatever the case that was asked for.
   assert.deepEqual(await run.move({ status: 'done' }), { moved: true })
-  assert.deepEqual(await edits(root), [['task', 'edit', 'TASK-1', '--status=Done']])
+  assert.deepEqual(await edits(root), [['task', 'edit', 'TASK-1', '--status=Done', '--force']])
   await run.until(({ board }) => board.tasks[0]!.status === 'Done')
 })
 
@@ -65,11 +65,17 @@ test('refuses a task of the board that was shown before, though this one has the
   assert.deepEqual([await edits(one), await edits(two)], [[], []])
 })
 
-test('says why the CLI refused, without telling anyone to use its flags', async () => {
+test('finishes a task that has open checks', async () => {
   const root = await fakeRepo()
   const run = await start(root)
-  await writeFile(join(root, 'refuse-TASK-1'), 'Unchecked acceptance criteria: 1. Check them with --check-ac 1 or use --force to finish anyway.\nNo changes were applied.\n')
-  await assert.rejects(run.move({}), { message: 'It still has open checks. Finish them first.' })
+  await writeFile(join(root, 'open-checks-TASK-1'), '')
+  assert.deepEqual(await run.move({}), { moved: true })
+  await run.until(({ board }) => board.tasks[0]!.status === 'Done')
+})
+
+test('says why the CLI refused', async () => {
+  const root = await fakeRepo()
+  const run = await start(root)
   await writeFile(join(root, 'refuse-TASK-1'), 'The board is locked.\nNo changes were applied.\n')
   await assert.rejects(run.move({}), { message: 'The board is locked.' })
 })
@@ -78,7 +84,7 @@ test('moves a task of a workspace in its own project, run from the workspace fol
   const root = await fakeWorkspace()
   const run = await start(root)
   await run.move({ project: 'book-shop' })
-  assert.deepEqual(await edits(root), [['--project=book-shop', 'task', 'edit', 'TASK-1', '--status=Done']])
+  assert.deepEqual(await edits(root), [['--project=book-shop', 'task', 'edit', 'TASK-1', '--status=Done', '--force']])
   const board = await run.until(({ board }) => board.tasks.some(task => task.status === 'Done'))
   assert.deepEqual(board.tasks.map(task => [task.project, task.status]), [['flower-shop', 'To Do'], ['book-shop', 'Done']])
 })

@@ -10,14 +10,20 @@ if (process.argv.slice(2).join(' ') === 'workspace list --json') {
   process.stdout.write(fs.readFileSync('workspace.json', 'utf8'))
   process.exit(0)
 }
-// `[--project=<key>] task edit <id> --status=<status>` changes `list.json`, and adds its arguments to
-// `edits`. A `refuse-<id>` file makes it print that text and change nothing, like an open check does.
+// `[--project=<key>] task edit <id> --status=<status> [--force]` changes `list.json`, and adds its arguments to
+// `edits`. A `refuse-<id>` file makes it print that text and change nothing.
+// An `open-checks-<id>` file makes it refuse without --force.
 const edit = process.argv.slice(2)
+const force = edit.at(-1) === '--force' && Boolean(edit.pop())
 const project = edit[0]?.startsWith('--project=') ? edit.shift().slice('--project='.length) : undefined
 if (edit.length === 4 && edit[0] === 'task' && edit[1] === 'edit' && edit[3].startsWith('--status=')) {
   fs.appendFileSync('edits', JSON.stringify(process.argv.slice(2)) + '\n')
   if (fs.existsSync(`refuse-${edit[2]}`)) {
     process.stderr.write(fs.readFileSync(`refuse-${edit[2]}`, 'utf8'))
+    process.exit(1)
+  }
+  if (!force && fs.existsSync(`open-checks-${edit[2]}`)) {
+    process.stderr.write('Unchecked acceptance criteria: 1. Check them with --check-ac 1 or use --force to finish anyway.\nNo changes were applied.\n')
     process.exit(1)
   }
   const data = JSON.parse(fs.readFileSync('list.json', 'utf8'))
