@@ -4,7 +4,8 @@ import { basename, join, relative } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { HostMethods } from 'orca/host'
 import { isTaskId, isUpgraded, locateBoard, taskFile } from './board.ts'
-import { OTHER_BRANCH, type ActionInput, type ActionPreview, type Board, type PluginSettings, type Project, type Task, type TaskRef } from './protocol.ts'
+import { sameStatus } from './filters.ts'
+import { OTHER_BRANCH, type ActionInput, type ActionPreview, type Board, type Move, type PluginSettings, type Project, type Task, type TaskRef } from './protocol.ts'
 import { isProjectKey, orcaFor } from './workspace.ts'
 
 // Orca's accepted agent identifiers, from the generated agent.resume contract (API 1.8).
@@ -77,6 +78,25 @@ async function needsUpgrade(folder: string): Promise<boolean> {
   return location.kind !== 'board' || !isUpgraded(await readFile(join(folder, location.folder, 'config.yml'), 'utf8'))
 }
 
+/** Before a command about a project's tasks: the CLI converts a 1.x board it is asked about. */
+async function checkForCli(board: Board, project: Project): Promise<void> {
+  if (board.workspace) {
+    if (!isProjectKey(project.key!)) throw new Error(`${JSON.stringify(project.key)} cannot be used as a project key: rename its folder.`)
+    if (await needsUpgrade(board.root)) throw new Error('The workspace folder needs an upgrade.')
+  }
+  if (await needsUpgrade(project.path)) throw new Error(`${project.name} needs an upgrade.`)
+}
+
+/** The task to move and the status as its project's config spells it. */
+export async function checkMove(board: Board | undefined, input: Move): Promise<{ task: Task; status: string }> {
+  const task = findTask(board?.root === input.root ? board : undefined, input)
+  const project = projectOf(board!, task)
+  const status = project.statuses.find(item => sameStatus(item, String(input.status)))
+  if (!status) throw new Error(`${project.name} has no such status.`)
+  await checkForCli(board!, project)
+  return { task, status }
+}
+
 async function startPrompt(template: string, board: Board, task: Task): Promise<string> {
   const project = projectOf(board, task)
   // Relative to the repository: the agent works on the board of its own worktree. In a workspace, to its folder.
@@ -109,12 +129,7 @@ export async function prepareAction(host: OrcaWorkerApi['host'], input: ActionIn
   const { board, settings } = on
   const task = findTask(board, input)
   const boardProject = projectOf(board!, task)
-  if (board!.workspace) {
-    // The key goes into a command, and the CLI converts a 1.x board it is asked about.
-    if (!isProjectKey(task.project!)) throw new Error(`${JSON.stringify(task.project)} cannot be used as a project key: rename its folder.`)
-    if (await needsUpgrade(board!.root)) throw new Error('The workspace folder needs an upgrade.')
-    if (await needsUpgrade(boardProject.path)) throw new Error(`${boardProject.name} needs an upgrade.`)
-  }
+  if (board!.workspace) await checkForCli(board!, boardProject)
   if (!agents(settings.agents).includes(input.agent)) throw new Error('Agent is not an accepted agent in the Agents setting.')
   if (input.action !== 'start' && input.action !== 'worktree') throw new Error('Invalid action.')
   // The command replaces Start only. Worktree only is always a plain worktree.

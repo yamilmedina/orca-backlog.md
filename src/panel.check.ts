@@ -2,6 +2,7 @@
 // person reaches by pressing is set directly, because a scenario cannot press.
 import { defineCheck } from 'orca/testing'
 import { set } from 'orca'
+import { progress, result, selected } from './move-panel.tsx'
 import { feedback, opened, running, snapshot as shownSnapshot, waiting, type Feedback } from './panel.tsx'
 import { board, preview, problems, ready, task, workspace, workspaceProjects, workspaceTasks } from './panel-data.ts'
 import type { Snapshot } from './protocol.ts'
@@ -73,7 +74,27 @@ export const workspaces = {
   workspaceEmpty: snapshot(workspace({ chosen: 'bike-repair', tasks: workspaceTasks.filter(item => item.project !== 'bike-repair') }))
 }
 
+// Reached with Select. As above, the board has to be the one shown first.
+const selecting = (keys: string[] | null, also?: () => void, value: Snapshot = ready()) => ({ requests: { 'tasks.get': () => {
+  set(shownSnapshot, value)
+  set(selected, keys)
+  also?.()
+  return value
+} } })
+const step = (id: string) => ({ project: null, id, name: id, from: 'To Do', to: 'Done' })
+const refused = { name: 'TASK-12', message: 'It still has open checks. Finish them first.' }
+export const moving = {
+  selectNone: selecting([]),
+  selectSome: selecting(['/TASK-12', '/TASK-15']),
+  selectLongTitle: selecting(['/TASK-31'], undefined, mixed),
+  selectWorkspace: selecting(['flower-shop/TASK-1', 'book-shop/TASK-1'], undefined, workspace()),
+  movingTasks: selecting(['/TASK-12', '/TASK-15'], () => set(progress, 'Moving 1 of 2…')),
+  movedTasks: selecting(null, () => set(result, { root: board.root, text: '2 tasks moved to Done', undo: [step('TASK-15'), step('TASK-16')], failed: [] })),
+  movedSome: selecting(['/TASK-12'], () => set(result, { root: board.root, text: 'TASK-15 moved to Done', undo: [step('TASK-15')], failed: [refused] }))
+}
+
 export default defineCheck({
+  ...moving,
   ...workspaces,
   mixedList: snapshot(mixed),
   showDone: snapshot(ready({}, { showDone: true })),

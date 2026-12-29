@@ -4,7 +4,7 @@ import type { Board, Project, Task } from './protocol.ts'
 const projectOf = (board: Board, task: Task): Project | undefined => board.projects.find(project => project.key === task.project)
 const finalStatus = (project: Project) => project.statuses.at(-1)
 // The CLI keeps a task's own spelling, which may differ from the configured one in case.
-const sameStatus = (a: string, b: string | undefined) => a.toLowerCase() === b?.toLowerCase()
+export const sameStatus = (a: string, b: string | undefined) => a.toLowerCase() === b?.toLowerCase()
 const counterStatus = (project: Project, setting: string) => setting || project.statuses.at(-2) || project.statuses[0]
 
 export type Section = { status: string; tasks: Task[] }
@@ -21,6 +21,12 @@ export function statusSections(board: Board, showDone: boolean): Section[] {
     if (!statuses.has(status.toLowerCase())) statuses.set(status.toLowerCase(), status)
   }
   return [...statuses.values()].map(status => ({ status, tasks: shown.filter(task => sameStatus(task.status, status)) })).filter(section => section.tasks.length)
+}
+
+/** The statuses that every project of `tasks` has, as the first of them spells and orders them. */
+export function commonStatuses(board: Board, tasks: Task[]): string[] {
+  const [first, ...others] = board.projects.filter(project => tasks.some(task => task.project === project.key))
+  return first?.statuses.filter(status => others.every(project => project.statuses.some(item => sameStatus(item, status)))) ?? []
 }
 
 export function counterText(board: Board, setting: string): string {

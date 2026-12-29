@@ -93,7 +93,7 @@ test('opens the card and asks for confirmation from the closed Start, creating n
 test('explains why a task from another branch cannot be opened or started', async () => {
   const view = await draw()
   await view.press(row('TASK-21'))
-  assert.ok(view.find({ type: 'Callout', text: /only on another branch.*open or start/ }))
+  assert.ok(view.find({ type: 'Callout', text: /only on another branch.*open, start or move/ }))
   for (const query of [start('TASK-21'), button('Worktree only'), button('Open')]) assert.equal(view.find(query)!.disabled, true)
   await clean(view)
 })

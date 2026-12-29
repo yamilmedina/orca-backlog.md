@@ -63,6 +63,10 @@ export type Snapshot =
   | { state: Problem; message: string }
 
 export type TaskRef = { project: string | null; id: string }
+/** Ids repeat across the projects of a workspace. */
+export const keyOf = (task: TaskRef) => `${task.project ?? ''}/${task.id}`
+/** `root` is the board the person was looking at: another one can have a task with the same id. */
+export type Move = TaskRef & { root: string; status: string }
 /** `start` gives the agent the task, or runs the Start command. `worktree` makes a plain worktree. */
 export type ActionInput = TaskRef & { agent: string; action: 'start' | 'worktree' }
 export type ActionPreview = {
@@ -84,6 +88,8 @@ declare module 'orca' {
     'tasks.prepare': { input: ActionInput; output: ActionPreview }
     /** `go` says what `tasks.go` shows for this token. It is absent when there is nothing to offer. */
     'tasks.confirm': { input: { token: string }; output: { created: true; go?: 'agent' | 'worktree' } }
+    /** Changes the status in the task's file. One task, so that each has its own answer. */
+    'tasks.move': { input: Move; output: { moved: true } }
     /** A token, never an id: the worker goes only where it created or found something. */
     'tasks.go': { input: { token: string }; output: { went: true } }
   }
@@ -93,4 +99,4 @@ declare module 'orca' {
   }
 }
 
-export const OTHER_BRANCH = 'This task exists only on another branch, so it has no file here. Check out that branch to open or start it.'
+export const OTHER_BRANCH = 'This task exists only on another branch, so it has no file here. Check out that branch to open, start or move it.'

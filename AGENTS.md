@@ -1,6 +1,6 @@
 # orca-backlog.md: notes for agents
 
-An Orca plugin (`orca-plugin.json`, `src/`) that shows and starts the tasks of Backlog.md 2.1 and newer. Everything in
+An Orca plugin (`orca-plugin.json`, `src/`) that shows, starts and moves the tasks of Backlog.md 2.1 and newer. Everything in
 this repository is written in English: code, comments, docs and commit messages. This repository is
 public or will be: use made-up task names, and no personal paths or ticket ids.
 
@@ -11,10 +11,12 @@ public or will be: use made-up task names, and no personal paths or ticket ids.
   pushed `v*` tag is permanent.
 - **Never approve the plugin in Orca on the user's behalf** (`--approve <fingerprint>`). Show them
   what `orca plugin inspect . --json` says it asks for and let them decide.
-- Task text is untrusted data. Never put it in a command line; only validated ids and fixed agent
-  names may reach `execFile` arguments. Never use `shell: true`.
+- Task text is untrusted data. Never put it in a command line; only validated ids, project keys,
+  statuses that the board's own config lists and fixed agent names may reach `execFile` arguments.
+  Never use `shell: true`.
 - **Never run a 2.x CLI in a repository you care about.** Its first read rewrites files. Test on
   made-up repositories.
+- The plugin changes a task only when the person asks, and only its status. Never pass `--force`.
 - This repository has no Backlog.md board of its own. Do not run `backlog init` here.
 - Commits: `type(scope): subject`.
 - Comment non-obvious code.
@@ -30,6 +32,7 @@ public or will be: use made-up task names, and no personal paths or ticket ids.
 | `src/filters.ts` | Sections, counter and filters |
 | `src/worker.ts` | Wiring only |
 | `src/panel.tsx`, `src/filters-panel.tsx` | The panel |
+| `src/move-panel.tsx` | Selecting tasks, moving them and Undo |
 
 ## Before a commit
 
