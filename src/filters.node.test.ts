@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { activeNames, ALL, counterText, filterChoices, matchesFilters, matchesSearch, NO_FILTERS, NONE, resolveFilters, statusSections } from './filters.ts'
+import { activeNames, ALL, commonStatuses, counterText, filterChoices, matchesFilters, matchesSearch, NO_FILTERS, NONE, resolveFilters, statusSections } from './filters.ts'
 import type { Board, Project, Task } from './protocol.ts'
 
 const project = (over: Partial<Project> = {}): Project => ({
@@ -84,4 +84,14 @@ test('keeps milestones of the same id apart by project, and names the project wh
   assert.deepEqual(choices.fields[0]!.options, [{ value: 'v:a/m-0', label: 'flower-shop: Public beta' }, { value: 'v:b/m-0', label: 'book-shop: Spring' }])
   assert.deepEqual(tasks.filter(item => matchesFilters(item, { ...NO_FILTERS, milestone: 'v:b/m-0' })).map(item => item.project), ['b'])
   assert.deepEqual(filterChoices(board([tasks[1]!], [projects[1]!]), [tasks[1]!]).fields[0]!.options, [{ value: 'v:b/m-0', label: 'Spring' }])
+})
+
+test('offers only the statuses that every project of the chosen tasks has, ignoring case', () => {
+  const projects = [project({ key: 'a', statuses: ['To Do', 'Doing', 'Done'] }), project({ key: 'b', statuses: ['to do', 'Review', 'DONE'] }), project({ key: 'c', statuses: ['Open'] })]
+  const [a, b, c] = ['a', 'b', 'c'].map(key => task('TASK-1', { project: key })) as [Task, Task, Task]
+  const on = board([a, b, c], projects)
+  assert.deepEqual(commonStatuses(on, [a]), ['To Do', 'Doing', 'Done'])
+  assert.deepEqual(commonStatuses(on, [a, b, a]), ['To Do', 'Done'])
+  assert.deepEqual(commonStatuses(on, [a, c]), [])
+  assert.deepEqual(commonStatuses(on, []), [])
 })

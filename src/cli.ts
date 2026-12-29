@@ -7,6 +7,8 @@ import { isAbsolute, join } from 'node:path'
 import type { Problem, Task } from './protocol.ts'
 
 const WATCH_ARGS = ['task', 'list', '--json', '--watch']
+// Orca stops waiting for an answer after about 30 seconds.
+const EDIT_TIMEOUT_MS = 20_000
 const MAX_BUFFER = 16 * 1024 * 1024
 
 /** A task as the CLI reports it, before the board adds where it lives. */
@@ -154,6 +156,22 @@ export function listProjects(binary: string, root: string): Promise<ListedProjec
         if (error) throw error
         resolve(parseWorkspaceList(JSON.parse(stdout)))
       } catch (failure) { reject(failure) }
+    })
+  })
+}
+
+/**
+ * Sets one task's status, in `root`. The caller has checked all three values against its board. Each
+ * is one argument of its own, and `=` keeps a value that starts with a dash from being an option.
+ */
+export function editStatus(binary: string, root: string, task: { project: string | null; id: string }, status: string): Promise<void> {
+  const args = [...(task.project === null ? [] : [`--project=${task.project}`]), 'task', 'edit', task.id, `--status=${status}`]
+  return new Promise((resolve, reject) => {
+    execFile(binary, args, { cwd: root, timeout: EDIT_TIMEOUT_MS }, (error, _stdout, stderr) => {
+      if (!error) return resolve()
+      // The CLI goes on to suggest its own flags, --force among them, which the panel does not have.
+      if (/^Unchecked /m.test(stderr)) return reject(new Error('It still has open checks. Finish them first.'))
+      reject(new Error(stderr.replace(/^No changes were applied\.$/m, '').trim() || `Could not run Backlog CLI: ${error.message}`))
     })
   })
 }

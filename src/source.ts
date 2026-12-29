@@ -2,8 +2,8 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isUpgraded, locateBoard, readProject, taskFileIds, watchBoard } from './board.ts'
-import { listProjects, resolveBacklog, SchemaError, watchTasks, type Discovery, type ListedProject, type ListedTask } from './cli.ts'
-import type { Board, Problem, Project, Task } from './protocol.ts'
+import { editStatus, listProjects, resolveBacklog, SchemaError, watchTasks, type Discovery, type ListedProject, type ListedTask } from './cli.ts'
+import type { Board, Problem, Project, Task, TaskRef } from './protocol.ts'
 import { readProjects } from './workspace.ts'
 
 export type SourceState =
@@ -32,7 +32,7 @@ export async function openSource(root: string, options: {
   settledMs?: number
   onState(state: SourceState): void
   onStale(): void
-}): Promise<{ close(): Promise<void>; refresh(): void }> {
+}): Promise<{ close(): Promise<void>; refresh(): void; move(task: TaskRef, status: string): Promise<void> }> {
   let closed = false
   let stale = false
   let failed = false
@@ -208,5 +208,7 @@ export async function openSource(root: string, options: {
     await reread()
     await publish()
   })
-  return { close, refresh }
+  // A board on screen has a CLI. The watch reports the change.
+  const move = (task: TaskRef, status: string) => editStatus(binary!, root, task, status)
+  return { close, refresh, move }
 }

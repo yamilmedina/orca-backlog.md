@@ -18,6 +18,7 @@
 - **Start a task.** Orca creates a worktree, opens the agent you chose, and gives it the task.
 - **Set up a worktree yourself.** **Worktree only** opens the agent without a prompt, so you write the first message.
 - **Find a task.** Search by id, title, or label. Filter by milestone, priority, type, label, assignee, or readiness.
+- **Move several tasks at once.** Press **Select**, tick the tasks, and choose a status. **Undo** puts them back.
 - **Read the full task.** **Open** shows the task's Markdown file in Orca's editor.
 - **Follow the work.** When an agent changes a status in its worktree, your main board shows the change before any commit or merge.
 - **Keep count.** The status bar shows how many tasks have one status. You choose the status.
@@ -107,11 +108,21 @@ The plugin runs with your user account's access to the machine. See [why it need
 4. Choose an agent.
 5. Press **Create worktree**.
 
-The card says **Worktree created**, and the agent starts in the background. The default prompt tells the agent to move the task to your board's in-progress status. The plugin itself never changes a status.
+The card says **Worktree created**, and the agent starts in the background. The default prompt tells the agent to move the task to your board's in-progress status. **Start** itself changes no status.
 
 Press **Go to agent** in that message to switch to the new agent. Nothing switches by itself, so you stay on the board until you press it.
 
 If the project already has a worktree for the task, the confirmation tells you before you create another one. Press **Go to worktree** there to open it instead. That creates nothing.
+
+## Move tasks to another status
+
+1. Press **Select**, next to the search box.
+2. Tick the tasks. They can be in different statuses.
+3. Choose a status in **Move to…**. The tasks move at once.
+
+Press **Undo** in the message to put every task back where it was. If a task cannot move, the others still do. That one stays ticked, with the reason.
+
+The plugin changes the task files in the checkout you have focused, or in your workspace. It does not commit them. See [how moving works](docs/reference.md#moving-tasks).
 
 ## Change the settings
 
@@ -137,6 +148,7 @@ The [reference](docs/reference.md) lists the defaults, the placeholders, and the
 | **Backlog.md 2.1 or newer is needed** | The plugin found an older `backlog`. Update it, or set `backlogPath` to a newer one. After an update, focus another repository and come back. |
 | **This board needs an upgrade** | The board is still in the 1.x format. See [If your board comes from Backlog.md 1.x](#if-your-board-comes-from-backlogmd-1x). |
 | **Start** is disabled on one task | The task exists only on another branch, so this checkout has no file for it. |
+| **It still has open checks** | Backlog.md does not finish a task that has unchecked acceptance criteria or Definition of Done items. Check them first. |
 | **Workspace folder not usable** | `workspacePath` is not an absolute or `~/` path, is not there, or is not a workspace. The message says which. |
 | **Could not read** a project | Its folder or board is missing, or the board is in the 1.x format. Upgrade it as above, in that project's folder. The other projects still show. |
 | **not in Orca** on a card | No Orca repository has the project's folder or name. Add it to Orca, then focus another repository. |

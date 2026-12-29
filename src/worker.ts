@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { agents, findTask, localProjects, prepareAction, projectOf, taskPath, type Prepared } from './actions.ts'
+import { agents, checkMove, findTask, localProjects, prepareAction, projectOf, taskPath, type Prepared } from './actions.ts'
 import { configList, isUpgraded, locateBoard } from './board.ts'
 import { systemDiscovery, type Discovery } from './cli.ts'
 import { counterText } from './filters.ts'
@@ -242,6 +242,14 @@ export default async function activate(orca: OrcaWorkerApi, io: Discovery = syst
         }
       }
       return { opened: true as const }
+    }),
+    orca.panels.handle('tasks.move', async input => {
+      // The board on screen can be older than the source: a setting may have just replaced it. The
+      // source is kept, so that nothing which changes while the move is checked can redirect it.
+      const from = reading?.state.state === 'ready' && reading.root === input.root ? source : undefined
+      const { task, status } = await checkMove(from && board(), input)
+      await from!.move(task, status)
+      return { moved: true as const }
     }),
     orca.panels.handle('tasks.prepare', async input => {
       pending = undefined

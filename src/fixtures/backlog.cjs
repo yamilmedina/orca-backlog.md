@@ -10,6 +10,21 @@ if (process.argv.slice(2).join(' ') === 'workspace list --json') {
   process.stdout.write(fs.readFileSync('workspace.json', 'utf8'))
   process.exit(0)
 }
+// `[--project=<key>] task edit <id> --status=<status>` changes `list.json`, and adds its arguments to
+// `edits`. A `refuse-<id>` file makes it print that text and change nothing, like an open check does.
+const edit = process.argv.slice(2)
+const project = edit[0]?.startsWith('--project=') ? edit.shift().slice('--project='.length) : undefined
+if (edit.length === 4 && edit[0] === 'task' && edit[1] === 'edit' && edit[3].startsWith('--status=')) {
+  fs.appendFileSync('edits', JSON.stringify(process.argv.slice(2)) + '\n')
+  if (fs.existsSync(`refuse-${edit[2]}`)) {
+    process.stderr.write(fs.readFileSync(`refuse-${edit[2]}`, 'utf8'))
+    process.exit(1)
+  }
+  const data = JSON.parse(fs.readFileSync('list.json', 'utf8'))
+  data.tasks.find(task => task.id === edit[2] && task.project === project).status = edit[3].slice('--status='.length)
+  fs.writeFileSync('list.json', JSON.stringify(data))
+  process.exit(0)
+}
 if (process.argv.slice(2).join(' ') !== 'task list --json --watch') process.exit(9)
 fs.writeFileSync('watch.pid', String(process.pid))
 fs.appendFileSync('starts', '.')
