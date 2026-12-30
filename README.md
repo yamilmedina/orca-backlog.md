@@ -75,28 +75,15 @@ The board then opens by itself. If it does not, the command printed what to fix 
 
 ## Install
 
-The plugin is not in Orca's community catalog yet. Load it from a clone:
-
-1. Clone the repository.
+1. Run:
 
 	```sh
-	git clone https://github.com/yamilmedina/orca-backlog.md.git
-	cd orca-backlog.md
+	orca plugin install yamilmedina/orca-backlog.md
 	```
 
-2. Review the access that the plugin asks for.
+2. Orca stops and lists the access that the plugin asks for. If you agree with it, run the command that Orca prints. None of the plugin's code runs before that.
 
-	```sh
-	orca plugin inspect . --json
-	```
-
-3. Load the plugin.
-
-	```sh
-	orca plugin dev load . --json
-	```
-
-4. When Orca asks for approval, approve the plugin only if you agree with the access it lists. None of its code runs before that.
+You can also look for **Backlog.md Boards** in Orca's community catalog, under **Settings → Plugins**. New plugins can take a while to appear there.
 
 The plugin runs with your user account's access to the machine. See [why it needs each capability](docs/reference.md#access).
 
@@ -166,7 +153,7 @@ The [reference](docs/reference.md) lists the defaults, the placeholders, and the
 
 ## Develop
 
-[AGENTS.md](AGENTS.md) describes the source layout and the checks to run before a commit.
+[AGENTS.md](AGENTS.md) describes the source layout and the checks to run before a commit. To run the plugin from a clone, use `orca plugin dev load .` in its folder.
 
 ## Credits
 
