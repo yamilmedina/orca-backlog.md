@@ -4,7 +4,7 @@ import {
 } from 'orca'
 import { currentFilters, FiltersPanel } from './filters-panel.tsx'
 import { matchesFilters, matchesSearch, statusSections } from './filters.ts'
-import { forgetSelection, MovePanel, PickCard, progress, selected, SelectButton } from './move-panel.tsx'
+import { forgetSelection, MoveBar, MoveResult, PickButton, placeOf } from './move-panel.tsx'
 import { keyOf, OTHER_BRANCH, type ActionInput, type ActionPreview, type Board, type PanelOptions, type Problem, type Project, type Snapshot, type Task } from './protocol.ts'
 
 export const snapshot = atom<Snapshot>({ state: 'loading' })
@@ -30,7 +30,7 @@ export const running = atom<{ root: string | null; key: string; text: string } |
 export const waiting = atom<{ root: string | null; key: string } | null>(null)
 // An agent chosen during a prepare. The worker keeps whichever prepare ends last, so they take turns.
 let queued: string | null = null
-// Orca draws nothing past 5,000 nodes, and a closed card is 12.
+// Orca draws nothing past 5,000 nodes, and a closed card is 14.
 const MAX_CARDS = 200
 // Orca refuses a longer text, and puts a placeholder where a longer value was.
 const MAX_TEXT = 16_384
@@ -78,7 +78,6 @@ function ProjectChoice({ board, options, value }: { board: Board; options: Panel
   // What the panel can list, whichever project is chosen.
   const open = statusSections(board, options.showDone).flatMap(section => section.tasks)
   const choose = (next: string) => {
-    if (read(progress)) return
     set(picked, { seq: options.focus!.seq, project: next === 'all' ? null : next.slice(2) })
     forgetSelection()
     set(opened, null)
@@ -277,17 +276,12 @@ function TaskDetails({ task, board, options }: { task: Task; board: Board; optio
   </Stack>
 }
 
-// The muted line of a card.
-const summaryOf = (task: Task, project: Project) =>
-  [task.id, isHigh(task) ? 'high' : null, ...task.labels, task.onOtherBranch ? 'other branch' : null, project.orca === 'missing' ? 'not in Orca' : null].filter(Boolean).join(' · ')
-
-// A pressable row cannot hold controls, so Start stands beside it, not in it.
+// A pressable row cannot hold controls, so the tick box and Start stand beside it, not in it.
 function taskCard(task: Task, board: Board, options: PanelOptions, named: boolean) {
   const key = keyOf(task)
   const open = read(opened) === key
   const agent = agentFor(options)
   const project = board.projects.find(item => item.key === task.project)!
-  if (read(selected)) return <PickCard key={`${key}:pick-card`} task={task} project={named ? project : null} summary={summaryOf(task, project)} />
   const toggle = () => {
     set(opened, open ? null : key)
     if (open) { set(feedback, null); set(openError, null) }
@@ -302,9 +296,10 @@ function taskCard(task: Task, board: Board, options: PanelOptions, named: boolea
   // The confirmation shows the spinner above its buttons; this is for when it is not on screen.
   const workHere = work?.key === key && work.root === board.root && !(open && result?.kind === 'confirm' && result.key === key)
   const blocked = read(waiting)
-  const summary = summaryOf(task, project)
+  const summary = [task.id, isHigh(task) ? 'high' : null, ...task.labels, task.onOtherBranch ? 'other branch' : null, project.orca === 'missing' ? 'not in Orca' : null].filter(Boolean).join(' · ')
   return <Box key={`${key}:card`} border radius="md" padding="xs" gap="sm">
     <Box direction="row" align="start">
+      <PickButton board={board} task={task} />
       <Box grow minWidth={0}>
         {/* ListItem is the one focusable control whose text wraps. Titles elsewhere are cut to a line. */}
         <List label={task.id}>
@@ -346,6 +341,7 @@ export default function Panel() {
   // Everything below a chosen project sees a board of that project alone.
   const view = one ? { ...board, projects: [one], tasks: board.tasks.filter(task => task.project === one.key) } : board
   const named = Boolean(board.workspace) && !one
+  const place = placeOf(board, one?.key ?? null)
   const sections = statusSections(view, options.showDone)
   const current = currentFilters(view, sections.flatMap(section => section.tasks), named)
   const unreadable = view.projects.filter(project => project.error)
@@ -361,14 +357,10 @@ export default function Panel() {
   const total = shown.reduce((sum, section) => sum + section.tasks.length, 0)
   return <Stack gap="md">
     {board.workspace ? <ProjectChoice board={board} options={options} value={one?.key ?? null} /> : null}
-    <Box direction="row" align="center" gap="sm">
-      <Box grow minWidth={0}>
-        <Input key="search" label="Search tasks" labelHidden type="search" placeholder="Search tasks" value={query} onChange={text => set(search, text)} />
-      </Box>
-      {sections.length || read(selected) ? <SelectButton /> : null}
-    </Box>
+    <Input key="search" label="Search tasks" labelHidden type="search" placeholder="Search tasks" value={query} onChange={text => set(search, text)} />
     <FiltersPanel root={board.root} current={current} />
-    <MovePanel board={board} shown={new Set(drawn.flatMap(section => section.tasks.map(keyOf)))} />
+    <MoveResult board={board} place={place} />
+    <MoveBar board={board} place={place} shown={new Set(drawn.flatMap(section => section.tasks.map(keyOf)))} />
     {unreadable.map(project => <Callout key={`${project.key}:unreadable`} tone="warning" title={`Could not read ${project.name}`}>
       {`${project.error} The other projects are shown.`}
     </Callout>)}

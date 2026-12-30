@@ -69,13 +69,14 @@ The plugin is a `trusted-worker`. Its code runs in a Node.js process with your u
 
 ## Moving tasks
 
-- Each task is one `backlog task edit <id> --status=<status>`, one after another. The plugin never uses `--force`, so Backlog.md refuses to finish a task with open checks.
+- Each task is one `backlog task edit <id> --status=<status> --force`, one after another. Backlog.md normally refuses to finish a task with open checks. `--force` lets your choice through, and leaves the checks unticked.
 - The change is made in the task's file in this checkout. The plugin commits nothing. If the board's `config.yml` has `auto_commit: true`, Backlog.md does.
 - If an agent has the same task in its own worktree, the board shows the newest of the two statuses. The two files stay different until you merge, and Git may then report a conflict. This was tested with 2.1.1.
 - With tasks of several projects, the list offers only the statuses that all of those projects have.
 - Ticked tasks stay ticked when you search or filter. The count says how many are not shown, and they move too. Another project or another focus clears the ticks.
+- What a move did, and its **Undo**, show only on the board and project where you made it. Go back there to see them.
 - **Undo** covers the last move. It leaves a task alone if its status has changed again since, and can be pressed again for a task that could not be moved back. Backlog.md accepts only configured statuses, so a task cannot go back to one that `config.yml` does not list. The task's file keeps both moves in its history.
-- If you focus another repository while tasks are moving, the rest are not moved. Back on that board, the panel says how many moved and offers **Undo**. In a workspace, any other focus does the same.
+- If you focus another repository while tasks are moving, the rest are not moved. In a workspace, choosing another project does the same.
 
 ## Workspaces
 

@@ -163,14 +163,13 @@ export function listProjects(binary: string, root: string): Promise<ListedProjec
 /**
  * Sets one task's status, in `root`. The caller has checked all three values against its board. Each
  * is one argument of its own, and `=` keeps a value that starts with a dash from being an option.
+ * --force only lets a task with open checks be finished: the person chose that status.
  */
 export function editStatus(binary: string, root: string, task: { project: string | null; id: string }, status: string): Promise<void> {
-  const args = [...(task.project === null ? [] : [`--project=${task.project}`]), 'task', 'edit', task.id, `--status=${status}`]
+  const args = [...(task.project === null ? [] : [`--project=${task.project}`]), 'task', 'edit', task.id, `--status=${status}`, '--force']
   return new Promise((resolve, reject) => {
     execFile(binary, args, { cwd: root, timeout: EDIT_TIMEOUT_MS }, (error, _stdout, stderr) => {
       if (!error) return resolve()
-      // The CLI goes on to suggest its own flags, --force among them, which the panel does not have.
-      if (/^Unchecked /m.test(stderr)) return reject(new Error('It still has open checks. Finish them first.'))
       reject(new Error(stderr.replace(/^No changes were applied\.$/m, '').trim() || `Could not run Backlog CLI: ${error.message}`))
     })
   })

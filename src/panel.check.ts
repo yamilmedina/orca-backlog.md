@@ -2,7 +2,7 @@
 // person reaches by pressing is set directly, because a scenario cannot press.
 import { defineCheck } from 'orca/testing'
 import { set } from 'orca'
-import { progress, result, selected } from './move-panel.tsx'
+import { placeOf, progress, result, selected } from './move-panel.tsx'
 import { feedback, opened, running, snapshot as shownSnapshot, waiting, type Feedback } from './panel.tsx'
 import { board, preview, problems, ready, task, workspace, workspaceProjects, workspaceTasks } from './panel-data.ts'
 import type { Snapshot } from './protocol.ts'
@@ -57,15 +57,20 @@ export const openCards = {
 }
 
 // The panel drops the open card when another board arrives, so the workspace is the one shown first.
-const opening = (value: Snapshot, key: string) => ({ requests: { 'tasks.get': () => {
+const opening = (value: Snapshot, key: string, also?: () => void) => ({ requests: { 'tasks.get': () => {
   set(shownSnapshot, value)
   set(opened, key)
+  also?.()
   return value
 } } })
 const [flowers, books, bikes] = workspaceProjects
 export const workspaces = {
   workspaceAll: snapshot(workspace()),
   workspaceOne: snapshot(workspace({ chosen: 'flower-shop' })),
+  workspaceConfirm: opening(workspace(), 'flower-shop/TASK-1', () => set(feedback, {
+    key: 'flower-shop/TASK-1', kind: 'confirm', input: { project: 'flower-shop', id: 'TASK-1', agent: 'claude', action: 'start' },
+    preview: { ...preview(true), project: 'flower-shop', target: { kind: 'worktree', name: 'task-1' } }
+  })),
   workspaceNotInOrca: opening(workspace({ projects: [flowers!, books!, { ...bikes!, orca: 'missing' }] }), 'bike-repair/TASK-1'),
   workspaceUnreadable: snapshot(workspace({
     projects: [flowers!, books!, { ...bikes!, statuses: [], error: 'Its folder is missing.' }],
@@ -74,28 +79,29 @@ export const workspaces = {
   workspaceEmpty: snapshot(workspace({ chosen: 'bike-repair', tasks: workspaceTasks.filter(item => item.project !== 'bike-repair') }))
 }
 
-// Reached with Select. As above, the board has to be the one shown first.
-const selecting = (keys: string[] | null, also?: () => void, value: Snapshot = ready()) => ({ requests: { 'tasks.get': () => {
+// Reached by ticking. As above, the board has to be the one shown first.
+const selecting = (keys: string[], also?: () => void, value: Snapshot = ready()) => ({ requests: { 'tasks.get': () => {
   set(shownSnapshot, value)
   set(selected, keys)
   also?.()
   return value
 } } })
-const step = (id: string) => ({ project: null, id, name: id, from: 'To Do', to: 'Done' })
-const refused = { name: 'TASK-12', message: 'It still has open checks. Finish them first.' }
+const step = (id: string, to = 'Done') => ({ project: null, id, name: id, from: 'To Do', to })
+const afterMove = ready({ tasks: board.tasks.map(item => ['TASK-12', 'TASK-15'].includes(item.id) ? { ...item, status: 'In Progress' } : item) })
+const refused = { name: 'TASK-12', message: 'The board is locked.' }
 export const moving = {
-  selectNone: selecting([]),
   selectSome: selecting(['/TASK-12', '/TASK-15']),
   selectLongTitle: selecting(['/TASK-31'], undefined, mixed),
   selectWorkspace: selecting(['flower-shop/TASK-1', 'book-shop/TASK-1'], undefined, workspace()),
   movingTasks: selecting(['/TASK-12', '/TASK-15'], () => set(progress, 'Moving 1 of 2…')),
-  movedTasks: selecting(null, () => set(result, { root: board.root, text: '2 tasks moved to Done', undo: [step('TASK-15'), step('TASK-16')], failed: [] })),
-  movedSome: selecting(['/TASK-12'], () => set(result, { root: board.root, text: 'TASK-15 moved to Done', undo: [step('TASK-15')], failed: [refused] }))
+  movedTasks: selecting([], () => set(result, { place: placeOf(board, null), text: '2 tasks moved to In Progress', undo: [step('TASK-12', 'In Progress'), step('TASK-15', 'In Progress')], failed: [] }), afterMove),
+  movedSome: selecting(['/TASK-12'], () => set(result, { place: placeOf(board, null), text: 'TASK-15 moved to Done', undo: [step('TASK-15')], failed: [refused] }))
 }
 
 export default defineCheck({
   ...moving,
   ...workspaces,
+  list: snapshot(),
   mixedList: snapshot(mixed),
   showDone: snapshot(ready({}, { showDone: true })),
   ...openCards,

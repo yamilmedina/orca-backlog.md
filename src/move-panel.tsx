@@ -1,22 +1,24 @@
 // Selecting several tasks and moving them to one status, with Undo.
-import { atom, Box, Button, Callout, Checkbox, IconButton, plugin, read, Row, Select, set, Spinner, Stack, Text } from 'orca'
+import { atom, Box, Button, Callout, IconButton, plugin, read, Row, Select, set, Spinner, Stack, Text } from 'orca'
 import { commonStatuses, sameStatus } from './filters.ts'
-import { keyOf, type Board, type Project, type Task, type TaskRef } from './protocol.ts'
+import { keyOf, type Board, type Task, type TaskRef } from './protocol.ts'
 
 /** One task to move. `from` is where Undo puts it back. */
 type Step = TaskRef & { name: string; from: string; to: string }
 type Failure = Step & { message: string }
 type Result = {
-  /** The board this is about. On another one it is not shown. */
-  root: string
+  /** The list this is about. On another board or project it is not shown. */
+  place: string
   text: string
   /** What Undo moves back. */
   undo?: Step[]
   failed: { name: string; message: string }[]
 }
 
-// The keys of the ticked tasks. Null while nothing is being selected.
-export const selected = atom<string[] | null>(null)
+/** One list of tasks: a board, or one project of a workspace. */
+export const placeOf = (board: Board, project: string | null) => JSON.stringify([board.root, project])
+// The keys of the ticked tasks, in the order they were ticked.
+export const selected = atom<string[]>([])
 export const result = atom<Result | null>(null)
 // Checked by the handlers, not shown as `disabled`: disabling a focused control drops its focus.
 export const progress = atom<string | null>(null)
@@ -27,7 +29,7 @@ const MAX_REASONS = 5
 /** The ticks are about the tasks on screen until now. What was moved stays, to offer Undo. */
 export function forgetSelection(): void {
   view++
-  set(selected, null)
+  set(selected, [])
 }
 
 const count = (tasks: number) => `${tasks} ${tasks === 1 ? 'task' : 'tasks'}`
@@ -58,19 +60,18 @@ async function run(root: string, steps: Step[]): Promise<{ moved: Step[]; failed
 const nameOf = (board: Board, task: Task) => board.workspace ? `${board.projects.find(project => project.key === task.project)!.name} ${task.id}` : task.id
 const partly = (moved: Step[], steps: Step[], where: string) => `${moved.length} of ${count(steps.length)} moved ${where} before this was interrupted`
 
-async function move(board: Board, tasks: Task[], to: string): Promise<void> {
+async function move(board: Board, place: string, tasks: Task[], to: string): Promise<void> {
   if (read(progress)) return
-  const { root } = board
   const steps = tasks.filter(task => !sameStatus(task.status, to)).map(task => ({ project: task.project, id: task.id, name: nameOf(board, task), from: task.status, to }))
-  const { moved, failed, interrupted } = await run(root, steps)
+  const { moved, failed, interrupted } = await run(board.root, steps)
   const undo = moved.length ? { undo: moved } : {}
-  if (interrupted) return set(result, { root, text: partly(moved, steps, `to ${to}`), ...undo, failed })
+  if (interrupted) return set(result, { place, text: partly(moved, steps, `to ${to}`), ...undo, failed })
   // The ones that did not move stay ticked, to try again or to choose another status.
-  set(selected, failed.length ? failed.map(keyOf) : null)
-  set(result, { root, text: `${moved.length ? subject(moved) : 'No task'} moved to ${to}`, ...undo, failed })
+  set(selected, failed.map(keyOf))
+  set(result, { place, text: `${moved.length ? subject(moved) : 'No task'} moved to ${to}`, ...undo, failed })
 }
 
-async function undo(board: Board, steps: Step[]): Promise<void> {
+async function undo(board: Board, place: string, steps: Step[]): Promise<void> {
   if (read(progress)) return
   // The board may not show the move yet. Any other status is somebody else's later change.
   const now = (step: Step) => board.tasks.find(task => keyOf(task) === keyOf(step))?.status ?? step.to
@@ -80,58 +81,63 @@ async function undo(board: Board, steps: Step[]): Promise<void> {
   // What is still to be moved back can be tried again.
   const left = untouched.filter(step => !moved.some(item => keyOf(item) === keyOf(step)))
   const text = interrupted ? partly(moved, untouched, 'back') : `${moved.length ? subject(moved) : 'No task'} moved back`
-  set(result, { root: board.root, text, ...(left.length ? { undo: left } : {}), failed: [...changed, ...failed] })
+  set(result, { place, text, ...(left.length ? { undo: left } : {}), failed: [...changed, ...failed] })
 }
 
-export function SelectButton() {
-  const on = read(selected) !== null
-  const toggle = () => {
-    if (read(progress)) return
-    set(selected, on ? null : [])
-    set(result, null)
-  }
-  return <Button key="select" variant="outline" size="md" onPress={toggle}>{on ? 'Cancel' : 'Select'}</Button>
-}
+// A task that has left this checkout keeps no tick that anyone could see or act on.
+const tickedTasks = (board: Board) => board.tasks.filter(task => read(selected).includes(keyOf(task)) && !task.archived && !task.onOtherBranch)
 
-/** The card of a task while selecting. Its text is what the normal card shows. */
-export function PickCard({ task, project, summary }: { task: Task; project: Project | null; summary: string }) {
+/** The tick box of a card. Orca's Checkbox always shows its label, which here is the card itself.
+ *  `stop` draws an empty square. */
+export function PickButton({ board, task }: { board: Board; task: Task }) {
   const key = keyOf(task)
-  const picked = read(selected) ?? []
-  const pick = (on: boolean) => {
+  const on = read(selected).includes(key) && !task.onOtherBranch
+  const pick = () => {
     if (read(progress)) return
     // Read again: another tick may have arrived since this was drawn.
-    const others = (read(selected) ?? []).filter(item => item !== key)
-    set(selected, on ? [...others, key] : others)
+    const now = read(selected)
+    set(selected, now.includes(key) ? now.filter(item => item !== key) : [...now, key])
   }
-  return <Box key={`${key}:card`} border radius="md" padding="sm">
-    <Checkbox key={`${key}:pick`} label={task.title} description={project ? `${project.name} · ${summary}` : summary}
-      checked={picked.includes(key)} disabled={task.onOtherBranch} onChange={pick} />
+  return <Box shrink={false} paddingX="xs" paddingY="xs"><IconButton key={`${key}:pick`} icon={on ? 'check' : 'stop'} label={`${on ? 'Deselect' : 'Select'} ${nameOf(board, task)}`}
+    variant={on ? 'solid' : 'ghost'} tone={on ? 'accent' : 'neutral'} size="xs" disabled={task.onOtherBranch} onPress={pick} /></Box>
+}
+
+/** The status to move the ticked tasks to. `shown` are the keys that search and filters leave. */
+export function MoveBar({ board, place, shown }: { board: Board; place: string; shown: Set<string> }) {
+  const work = read(progress)
+  const tasks = tickedTasks(board)
+  if (!tasks.length) return null
+  const hidden = tasks.filter(task => !shown.has(keyOf(task))).length
+  const statuses = commonStatuses(board, tasks)
+  return <Box border radius="md" padding="sm" gap="sm" background="muted">
+    <Text size="xs" weight="medium">{`${tasks.length} selected${hidden ? `, ${hidden} of them not shown` : ''}`}</Text>
+    <Box direction="row" align="center" gap="sm">
+      <Box grow minWidth={0}>
+        <Select key="move" label="Move selected tasks to" labelHidden value="" placeholder="Move to…" disabled={!statuses.length}
+          options={statuses.map(status => ({ value: status, label: status, disabled: tasks.every(task => sameStatus(task.status, status)) }))}
+          onChange={status => move(board, place, tasks, status)} />
+      </Box>
+      <Button key="clear" variant="ghost" size="sm" onPress={() => { if (!read(progress)) set(selected, []) }}>Clear</Button>
+    </Box>
+    {statuses.length ? null : <Text muted size="xs">The projects of these tasks have no status in common.</Text>}
+    {work ? <Spinner label={work} /> : null}
   </Box>
 }
 
-/** The status to move to, and what the last move did. `shown` are the keys that search and filters leave. */
-export function MovePanel({ board, shown }: { board: Board; shown: Set<string> }) {
-  const picked = read(selected)
+/** What the last move did, with Undo. */
+export function MoveResult({ board, place }: { board: Board; place: string }) {
   const work = read(progress)
-  const last = read(result)?.root === board.root ? read(result) : null
-  const tasks = board.tasks.filter(task => picked?.includes(keyOf(task)) && !task.archived && !task.onOtherBranch)
-  const hidden = tasks.filter(task => !shown.has(keyOf(task))).length
-  const statuses = commonStatuses(board, tasks)
+  const last = read(result)?.place === place ? read(result) : null
+  // While tasks are ticked, the bar says how far it is.
+  const alone = work && !tickedTasks(board).length
   // An empty Stack would still take a gap of the panel's.
-  if (!picked && !work && !last) return null
+  if (!alone && !last) return null
   return <Stack gap="sm">
-    {picked ? <Box border radius="md" padding="sm" gap="sm" background="muted">
-      <Text size="xs" weight="medium">{`${tasks.length} selected${hidden ? `, ${hidden} of them not shown` : ''}`}</Text>
-      <Select key="move" label="Move selected tasks to" labelHidden value="" placeholder="Move to…" disabled={!statuses.length}
-        options={statuses.map(status => ({ value: status, label: status, disabled: tasks.every(task => sameStatus(task.status, status)) }))}
-        onChange={status => move(board, tasks, status)} />
-      {tasks.length && !statuses.length ? <Text muted size="xs">The projects of these tasks have no status in common.</Text> : null}
-    </Box> : null}
-    {work ? <Spinner label={work} /> : null}
+    {alone ? <Spinner label={work} /> : null}
     {last ? <Box direction="row" align="center" justify="between" gap="sm" border radius="md" padding="sm" background="muted">
       <Box grow minWidth={0}><Text>{last.text}</Text></Box>
       <Row gap="xs">
-        {last.undo ? <Button variant="outline" size="sm" onPress={() => undo(board, last.undo!)}>Undo</Button> : null}
+        {last.undo ? <Button variant="outline" size="sm" onPress={() => undo(board, place, last.undo!)}>Undo</Button> : null}
         <IconButton icon="close" label="Dismiss" variant="ghost" size="sm" onPress={() => set(result, null)} />
       </Row>
     </Box> : null}

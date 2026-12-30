@@ -16,7 +16,8 @@ public or will be: use made-up task names, and no personal paths or ticket ids.
   Never use `shell: true`.
 - **Never run a 2.x CLI in a repository you care about.** Its first read rewrites files. Test on
   made-up repositories.
-- The plugin changes a task only when the person asks, and only its status. Never pass `--force`.
+- The plugin changes a task only when the person asks, and only its status. That move passes
+  `--force`, so open checks do not stop it. Pass `--force` nowhere else, and never tick a check.
 - This repository has no Backlog.md board of its own. Do not run `backlog init` here.
 - Commits: `type(scope): subject`.
 - Comment non-obvious code.
