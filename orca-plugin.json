@@ -11,6 +11,48 @@
   "repository": "https://github.com/yamilmedina/orca-backlog.md",
   "license": "MIT",
   "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "The Backlog.md panel in Orca's sidebar: two ticked tasks ready to move, and a task whose agent just started."
+  },
+  "screenshots": [
+    {
+      "path": "assets/start-a-task-light.png",
+      "alt": "A list of task cards, the confirmation with project, worktree and agent, and the message that the worktree was created.",
+      "caption": "Start an agent on a task in its own worktree",
+      "theme": "light"
+    },
+    {
+      "path": "assets/start-a-task-dark.png",
+      "alt": "A list of task cards, the confirmation with project, worktree and agent, and the message that the worktree was created.",
+      "caption": "Start an agent on a task in its own worktree",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/move-tasks-light.png",
+      "alt": "Tick boxes on the task cards, two ticked tasks with a Move to list, and the message that they moved, with Undo.",
+      "caption": "Move several tasks at once, with Undo",
+      "theme": "light"
+    },
+    {
+      "path": "assets/move-tasks-dark.png",
+      "alt": "Tick boxes on the task cards, two ticked tasks with a Move to list, and the message that they moved, with Undo.",
+      "caption": "Move several tasks at once, with Undo",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/workspaces-light.png",
+      "alt": "All projects of a workspace in one list, one project alone, and a task that starts in its own repository.",
+      "caption": "See the tasks of every project in a Backlog.md workspace",
+      "theme": "light"
+    },
+    {
+      "path": "assets/workspaces-dark.png",
+      "alt": "All projects of a workspace in one list, one project alone, and a task that starts in its own repository.",
+      "caption": "See the tasks of every project in a Backlog.md workspace",
+      "theme": "dark"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.259"
   },
